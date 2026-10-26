@@ -1,0 +1,12 @@
+{
+  "VstoRuntime": {
+    "Url": "https://download.microsoft.com/download/c/0/e/c0e39fdf-68c9-4332-b745-5268ed69cb54/vstor_redist.exe",
+    "Version": "10.0.60912.00",
+    "Sha256": "AB705A473AAE138B7810C1AD6F56F7CB4EDB669266ADC5A58E48448761EC457D"
+  },
+  "InnoSetup": {
+    "Url": "https://github.com/jrsoftware/issrc/releases/download/is-7_1_0/innosetup-7.1.0-x64.exe",
+    "Version": "7.1.0",
+    "Sha256": "0362A383ED217D4C4239B5933866DD96D3EB2102737DA92F80F6057A4B40DF2F"
+  }
+}

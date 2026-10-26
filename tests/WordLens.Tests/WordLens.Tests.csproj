@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net48</TargetFramework><OutputType>Exe</OutputType><UseWPF>true</UseWPF><UseWindowsForms>true</UseWindowsForms></PropertyGroup>
+  <ItemGroup><ProjectReference Include="../../src/WordLens.Word/WordLens.Word.csproj" /><Reference Include="System.Xml.Linq" /><Reference Include="System.Drawing" />
+    <Reference Include="Microsoft.Office.Interop.Word"><HintPath>$(WordPiaPath)</HintPath><EmbedInteropTypes>true</EmbedInteropTypes></Reference>
+    <Reference Include="office"><HintPath>$(OfficePiaPath)</HintPath><EmbedInteropTypes>true</EmbedInteropTypes></Reference>
+  </ItemGroup>
+</Project>

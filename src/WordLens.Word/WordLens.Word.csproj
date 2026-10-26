@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net48</TargetFramework><UseWindowsForms>true</UseWindowsForms><UseWPF>true</UseWPF></PropertyGroup>
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo"><_Parameter1>WordLens.Tests</_Parameter1></AssemblyAttribute>
+    <Reference Include="System.Xml.Linq" />
+    <ProjectReference Include="../WordLens.Viewer/WordLens.Viewer.csproj" />
+    <Reference Include="Microsoft.Office.Interop.Word"><HintPath>$(WordPiaPath)</HintPath><EmbedInteropTypes>true</EmbedInteropTypes></Reference>
+    <Reference Include="office"><HintPath>$(OfficePiaPath)</HintPath><EmbedInteropTypes>true</EmbedInteropTypes></Reference>
+  </ItemGroup>
+</Project>

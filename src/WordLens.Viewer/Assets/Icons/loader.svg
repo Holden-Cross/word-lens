@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round">
+  <!-- Dark underlay outlines each spoke; white opacity creates the rotating trail. -->
+  <g stroke="#242424" stroke-width="2.8">
+    <path d="M12.000 6.600L12.000 2.900" />
+    <path d="M14.700 7.323L16.550 4.119" />
+    <path d="M16.677 9.300L19.881 7.450" />
+    <path d="M17.400 12.000L21.100 12.000" />
+    <path d="M16.677 14.700L19.881 16.550" />
+    <path d="M14.700 16.677L16.550 19.881" />
+    <path d="M12.000 17.400L12.000 21.100" />
+    <path d="M9.300 16.677L7.450 19.881" />
+    <path d="M7.323 14.700L4.119 16.550" />
+    <path d="M6.600 12.000L2.900 12.000" />
+    <path d="M7.323 9.300L4.119 7.450" />
+    <path d="M9.300 7.323L7.450 4.119" />
+  </g>
+  <g stroke="currentColor" stroke-width="1.8">
+    <path d="M12.000 6.600L12.000 2.900" stroke-opacity="1.000" />
+    <path d="M14.700 7.323L16.550 4.119" stroke-opacity="0.221" />
+    <path d="M16.677 9.300L19.881 7.450" stroke-opacity="0.292" />
+    <path d="M17.400 12.000L21.100 12.000" stroke-opacity="0.362" />
+    <path d="M16.677 14.700L19.881 16.550" stroke-opacity="0.433" />
+    <path d="M14.700 16.677L16.550 19.881" stroke-opacity="0.504" />
+    <path d="M12.000 17.400L12.000 21.100" stroke-opacity="0.575" />
+    <path d="M9.300 16.677L7.450 19.881" stroke-opacity="0.646" />
+    <path d="M7.323 14.700L4.119 16.550" stroke-opacity="0.717" />
+    <path d="M6.600 12.000L2.900 12.000" stroke-opacity="0.787" />
+    <path d="M7.323 9.300L4.119 7.450" stroke-opacity="0.858" />
+    <path d="M9.300 7.323L7.450 4.119" stroke-opacity="0.929" />
+  </g>
+</svg>

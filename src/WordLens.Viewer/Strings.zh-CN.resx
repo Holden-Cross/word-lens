@@ -1,0 +1,95 @@
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="Close" xml:space="preserve">
+    <value>关闭（Esc）</value>
+  </data>
+  <data name="Previous" xml:space="preserve">
+    <value>上一张（Left）</value>
+  </data>
+  <data name="Next" xml:space="preserve">
+    <value>下一张（Right）</value>
+  </data>
+  <data name="ZoomOut" xml:space="preserve">
+    <value>缩小（-）</value>
+  </data>
+  <data name="ZoomIn" xml:space="preserve">
+    <value>放大（+）</value>
+  </data>
+  <data name="Fit" xml:space="preserve">
+    <value>适应窗口（F）</value>
+  </data>
+  <data name="Actual" xml:space="preserve">
+    <value>原始比例，100%（1）</value>
+  </data>
+  <data name="Counterclockwise" xml:space="preserve">
+    <value>逆时针旋转（Shift+R）</value>
+  </data>
+  <data name="Clockwise" xml:space="preserve">
+    <value>顺时针旋转（R）</value>
+  </data>
+  <data name="Save" xml:space="preserve">
+    <value>另存为（Ctrl+S）</value>
+  </data>
+  <data name="Language" xml:space="preserve">
+    <value>语言 / Language</value>
+  </data>
+  <data name="FollowWord" xml:space="preserve">
+    <value>跟随 Word</value>
+  </data>
+  <data name="Chinese" xml:space="preserve">
+    <value>简体中文</value>
+  </data>
+  <data name="English" xml:space="preserve">
+    <value>English</value>
+  </data>
+  <data name="CroppedImage" xml:space="preserve">
+    <value>裁剪后图像</value>
+  </data>
+  <data name="Loading" xml:space="preserve">
+    <value>正在加载图片…</value>
+  </data>
+  <data name="Position" xml:space="preserve">
+    <value>{0} / {1}</value>
+  </data>
+  <data name="LoadFailed" xml:space="preserve">
+    <value>无法加载图片，请重试或切换图片。</value>
+  </data>
+  <data name="InstanceInvalid" xml:space="preserve">
+    <value>图片对象已失效，请关闭并重新打开查看器。</value>
+  </data>
+  <data name="Retry" xml:space="preserve">
+    <value>重试</value>
+  </data>
+  <data name="SaveTitle" xml:space="preserve">
+    <value>图片另存为</value>
+  </data>
+  <data name="SaveFilter" xml:space="preserve">
+    <value>PNG 图片 (*.png)|*.png|JPEG 图片 (*.jpg)|*.jpg</value>
+  </data>
+  <data name="Saved" xml:space="preserve">
+    <value>图片已保存</value>
+  </data>
+  <data name="SaveFailed" xml:space="preserve">
+    <value>无法保存图片，请选择其他位置后重试。</value>
+  </data>
+  <data name="SettingsFailed" xml:space="preserve">
+    <value>无法保存语言偏好。</value>
+  </data>
+  <data name="DismissNotice" xml:space="preserve"><value>关闭错误提示</value></data>
+  <data name="Copy" xml:space="preserve"><value>拷贝到剪贴板 (Ctrl+C)</value></data>
+  <data name="Copied" xml:space="preserve"><value>图片已复制</value></data>
+  <data name="CopyFailed" xml:space="preserve"><value>无法复制图片，请重试。</value></data>
+  <data name="Repository" xml:space="preserve"><value>GitHub 仓库</value></data>
+  <data name="RepositoryOpenFailed" xml:space="preserve"><value>无法打开 GitHub 仓库，请重试。</value></data>
+</root>

@@ -1,0 +1,94 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <SolidColorBrush x:Key="ViewerSurface" Color="#A6292929" />
+    <SolidColorBrush x:Key="NoticeSurface" Color="#E0292929" />
+    <SolidColorBrush x:Key="ViewerOutline" Color="#80505050" />
+    <DropShadowEffect x:Key="ViewerShadow" BlurRadius="8" ShadowDepth="2" Opacity="0.25" />
+
+    <Style x:Key="ViewerPanel" TargetType="{x:Type Border}">
+        <Setter Property="Background" Value="{StaticResource ViewerSurface}" />
+        <Setter Property="BorderBrush" Value="{StaticResource ViewerOutline}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="12" />
+        <Setter Property="Effect" Value="{StaticResource ViewerShadow}" />
+    </Style>
+
+    <Style x:Key="ViewerNoticePanel" TargetType="{x:Type Border}" BasedOn="{StaticResource ViewerPanel}">
+        <Setter Property="Background" Value="{StaticResource NoticeSurface}" />
+    </Style>
+
+    <Style x:Key="ViewerButtonFocus">
+        <Setter Property="Control.Template">
+            <Setter.Value>
+                <ControlTemplate>
+                    <Border Margin="3" CornerRadius="3" BorderBrush="#F5F5F5" BorderThickness="1" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="ViewerCircleFocus">
+        <Setter Property="Control.Template">
+            <Setter.Value>
+                <ControlTemplate>
+                    <Border Margin="3" CornerRadius="22" BorderBrush="#F5F5F5" BorderThickness="1" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="ViewerButton" TargetType="{x:Type Button}">
+        <Setter Property="Foreground" Value="{DynamicResource PopupText}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource ViewerButtonFocus}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Button}">
+                    <Border x:Name="Surface" CornerRadius="4" Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+                        <ContentPresenter x:Name="IconPresenter" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="IconPresenter" Property="Opacity" Value="0.8" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="#A6414141" />
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+                <Setter Property="Background" Value="#A6353535" />
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.35" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="ViewerCircleButton" TargetType="{x:Type Button}" BasedOn="{StaticResource ViewerButton}">
+        <Setter Property="Background" Value="{StaticResource ViewerSurface}" />
+        <Setter Property="BorderBrush" Value="{StaticResource ViewerOutline}" />
+        <Setter Property="Effect" Value="{StaticResource ViewerShadow}" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource ViewerCircleFocus}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Button}">
+                    <Border x:Name="Surface" CornerRadius="22" Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+                        <ContentPresenter x:Name="IconPresenter" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="IconPresenter" Property="Opacity" Value="0.8" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+</ResourceDictionary>

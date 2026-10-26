@@ -1,0 +1,95 @@
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="Close" xml:space="preserve">
+    <value>Close (Esc)</value>
+  </data>
+  <data name="Previous" xml:space="preserve">
+    <value>Previous image (Left)</value>
+  </data>
+  <data name="Next" xml:space="preserve">
+    <value>Next image (Right)</value>
+  </data>
+  <data name="ZoomOut" xml:space="preserve">
+    <value>Zoom out (-)</value>
+  </data>
+  <data name="ZoomIn" xml:space="preserve">
+    <value>Zoom in (+)</value>
+  </data>
+  <data name="Fit" xml:space="preserve">
+    <value>Fit to window (F)</value>
+  </data>
+  <data name="Actual" xml:space="preserve">
+    <value>Actual size, 100% (1)</value>
+  </data>
+  <data name="Counterclockwise" xml:space="preserve">
+    <value>Rotate counterclockwise (Shift+R)</value>
+  </data>
+  <data name="Clockwise" xml:space="preserve">
+    <value>Rotate clockwise (R)</value>
+  </data>
+  <data name="Save" xml:space="preserve">
+    <value>Save as (Ctrl+S)</value>
+  </data>
+  <data name="Language" xml:space="preserve">
+    <value>语言 / Language</value>
+  </data>
+  <data name="FollowWord" xml:space="preserve">
+    <value>Follow Word</value>
+  </data>
+  <data name="Chinese" xml:space="preserve">
+    <value>简体中文</value>
+  </data>
+  <data name="English" xml:space="preserve">
+    <value>English</value>
+  </data>
+  <data name="CroppedImage" xml:space="preserve">
+    <value>Cropped image</value>
+  </data>
+  <data name="Loading" xml:space="preserve">
+    <value>Loading image…</value>
+  </data>
+  <data name="Position" xml:space="preserve">
+    <value>{0} / {1}</value>
+  </data>
+  <data name="LoadFailed" xml:space="preserve">
+    <value>Unable to load image. Retry or choose another image.</value>
+  </data>
+  <data name="InstanceInvalid" xml:space="preserve">
+    <value>This picture is no longer available. Close and reopen the viewer.</value>
+  </data>
+  <data name="Retry" xml:space="preserve">
+    <value>Retry</value>
+  </data>
+  <data name="SaveTitle" xml:space="preserve">
+    <value>Save image as</value>
+  </data>
+  <data name="SaveFilter" xml:space="preserve">
+    <value>PNG image (*.png)|*.png|JPEG image (*.jpg)|*.jpg</value>
+  </data>
+  <data name="Saved" xml:space="preserve">
+    <value>Image saved</value>
+  </data>
+  <data name="SaveFailed" xml:space="preserve">
+    <value>Unable to save the image. Choose another location and try again.</value>
+  </data>
+  <data name="SettingsFailed" xml:space="preserve">
+    <value>Unable to save the language preference.</value>
+  </data>
+  <data name="DismissNotice" xml:space="preserve"><value>Dismiss error message</value></data>
+  <data name="Copy" xml:space="preserve"><value>Copy to clipboard (Ctrl+C)</value></data>
+  <data name="Copied" xml:space="preserve"><value>Image copied</value></data>
+  <data name="CopyFailed" xml:space="preserve"><value>Unable to copy the image. Try again.</value></data>
+  <data name="Repository" xml:space="preserve"><value>GitHub repository</value></data>
+  <data name="RepositoryOpenFailed" xml:space="preserve"><value>Unable to open the GitHub repository. Please try again.</value></data>
+</root>
