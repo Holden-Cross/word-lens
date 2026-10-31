@@ -7,6 +7,10 @@
     <EmbeddedResource Include="Assets/Cursor/*.svg" />
   </ItemGroup>
   <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute" Condition="'$(WordLensPackagingTargets)' != '' and '$(WordLensInstallerCommit)' != ''">
+      <_Parameter1>WordLensInstallerCommit</_Parameter1>
+      <_Parameter2>$(WordLensInstallerCommit)</_Parameter2>
+    </AssemblyAttribute>
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo"><_Parameter1>WordLens.Word</_Parameter1></AssemblyAttribute>
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo"><_Parameter1>WordLens.Tests</_Parameter1></AssemblyAttribute>
   </ItemGroup>

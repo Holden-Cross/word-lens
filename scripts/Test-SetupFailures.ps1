@@ -14,8 +14,10 @@ try {
     $messages = $messages.Substring(0, $messages.IndexOf('[Code]'))
     $helper = $source.Substring($source.IndexOf('function RunHelper(Command:'))
     $helper = $helper.Substring(0, $helper.IndexOf('function InitializeSetup()'))
-    $prepare = $source.Substring($source.IndexOf('function PrepareToInstall('))
-    $prepare = $prepare.Substring(0, $prepare.IndexOf('function RuntimeDetected()'))
+    $prepareStart = $source.IndexOf('function PrepareToInstall(')
+    $prepareEnd = $source.IndexOf('function ExecuteRuntimeRemoval(')
+    if ($prepareStart -lt 0 -or $prepareEnd -le $prepareStart) { throw 'Setup failure lifecycle functions not found.' }
+    $prepare = $source.Substring($prepareStart, $prepareEnd - $prepareStart)
     # Catch the final native exception at the harness boundary. No real installation or registry changes occur.
     $harness = @'
 [Setup]
@@ -55,6 +57,15 @@ end;
 procedure ConfigureInteractiveUninstallEntry();
 begin
   if ExpandConstant('{param:FAIL|none}') = 'entry' then RaiseException('DETAIL:entry');
+end;
+{ Runtime installation is outside this harness; exercise the setup transaction only. }
+function PrepareRuntime(): String;
+begin
+  Result := '';
+end;
+function PendingRuntimePath(): String;
+begin
+  Result := ExpandConstant('{tmp}\wordlens-test-pending-runtime.exe');
 end;
 '@ + "`n" + $helper + $prepare + @'
 function InitializeSetup(): Boolean;

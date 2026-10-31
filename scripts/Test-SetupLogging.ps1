@@ -19,7 +19,7 @@ try {
     $null = New-Item -ItemType Directory -Path $testTemp
     $production = Get-Content -LiteralPath (Join-Path $repo 'installer/WordLens.iss') -Raw
     $start = $production.IndexOf('function SetupProcessId()')
-    $end = $production.IndexOf('function RunHelperQuiet(')
+    $end = $production.IndexOf('function RunHelperStatus(')
     if ($start -lt 0 -or $end -le $start) { throw 'Setup log watcher functions not found.' }
     # Exercise the production watcher before a deliberate early cancellation: no installation takes place.
     $script = @'

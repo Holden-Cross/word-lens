@@ -98,9 +98,6 @@ namespace WordLens.Core {
         public void EnsureDefaults() {
             Update(() => { });
         }
-        public void InitializeInstallation() {
-            Update(() => Write("Installation", "vsto_runtime_installed_by_wordlens", "false"));
-        }
         public void SetLanguage(string value) {
             if (value != "auto" && value != "zh-CN" && value != "en") {
                 throw new ArgumentException("Unknown language.", "value");

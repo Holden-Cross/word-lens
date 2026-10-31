@@ -13,15 +13,16 @@ param()
 $ErrorActionPreference = 'Stop'
 $pwsh = Join-Path $PSHOME 'pwsh.exe'
 $suites = @(
+    @{ Script = 'Test-InstallerCommit.ps1'; Arguments = @() }
     @{ Script = 'Test-DependencyDownload.ps1'; Arguments = @() }
     @{ Script = 'Test-InnoSetup.ps1'; Arguments = @() }
-    @{ Script = 'Test-VstoRuntime.ps1'; Arguments = @() }
     @{ Script = 'Test-VisualStudio.ps1'; Arguments = @() }
     @{ Script = 'Test-OfficePia.ps1'; Arguments = @() }
     @{ Script = 'Test-SigningCertificate.ps1'; Arguments = @() }
     @{ Script = 'Test-InitializeEnvironment.ps1'; Arguments = @() }
     @{ Script = 'Test-ApplicationTestProcess.ps1'; Arguments = @() }
     @{ Script = 'Test-Application.ps1'; Arguments = @('-Viewer', '-Word') }
+    @{ Script = 'Test-InstallerCommitBuild.ps1'; Arguments = @() }
     # Includes configuration tests and runs Test-SetupLogging.ps1 before payload cleanup.
     @{ Script = 'Test-Installer.ps1'; Arguments = @('-SetupLogging') }
     @{ Script = 'Test-SetupFailures.ps1'; Arguments = @() }

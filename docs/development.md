@@ -48,6 +48,30 @@
 # 基础应用测试；可组合 -Viewer 和 -Word
 .\scripts\Test-Application.ps1
 .\scripts\Test-Application.ps1 -Viewer -Word
+# 已构建应用测试后，单独运行定位的大文档性能比较（50/150/450 个显式分页，含图片与表格）
+.\tests\WordLens.Tests\bin\Debug\net48\WordLens.Tests.exe --word-locate-performance
+# 首次定位与 150% 缩放的冷文档补充检查
+.\tests\WordLens.Tests\bin\Debug\net48\WordLens.Tests.exe --word-locate-performance-cold
+# 双击打开性能：普通图、大图及同段多图，每组首次打开和 8 次连续打开
+.\tests\WordLens.Tests\bin\Debug\net48\WordLens.Tests.exe --preview-startup-performance
+# 按需比较指定夹具的连续打开：省略 --no-warmup 即启用预热
+.\tests\WordLens.Tests\bin\Debug\net48\WordLens.Tests.exe --preview-startup-performance --scenario large --no-warmup
+# 共享预览 STA：线程复用、异常隔离、旧会话收尾及无 Word 回调停机
+.\tests\WordLens.Tests\bin\Debug\net48\WordLens.Tests.exe --viewer-runtime
+# 显示器往返：同一 Word 窗口与控制器，嵌入式/浮动图片、重复双击及文字双击
+.\tests\WordLens.Tests\bin\Debug\net48\WordLens.Tests.exe --word-monitors
+# 预热完成后的相同双屏检查
+.\tests\WordLens.Tests\bin\Debug\net48\WordLens.Tests.exe --word-monitors-warm
+# 预览保持打开时触发真实 DPI 变化，检查固定比例和适应模式
+.\tests\WordLens.Tests\bin\Debug\net48\WordLens.Tests.exe --viewer-dpi
+# 单图并行启动、慢解码期间响应、关闭及运行时故障恢复检查
+.\tests\WordLens.Tests\bin\Debug\net48\WordLens.Tests.exe --preview-startup
+# 无显示预热：无 HWND/焦点变化、临时窗口释放、取消与失败恢复
+.\tests\WordLens.Tests\bin\Debug\net48\WordLens.Tests.exe --viewer-warmup
+# 真实冷进程对比；每种方式、每种夹具各 5 个独立进程样本，执行前关闭 Word
+.\scripts\Test-PreviewColdStart.ps1 -Samples 5
+# 单个冷进程样本（baseline / ready / immediate；ordinary / large / paragraph）
+.\tests\WordLens.Tests\bin\Debug\net48\WordLens.Tests.exe --preview-cold-sample ready ordinary
 # 安装辅助程序及安装包测试
 .\scripts\Test-Installer.ps1
 # 仅配置测试，不构建完整安装包
@@ -55,10 +79,17 @@
 # 依赖下载与缓存测试
 .\scripts\Test-DependencyDownload.ps1
 .\scripts\Test-InnoSetup.ps1
-.\scripts\Test-VstoRuntime.ps1
 ```
 
 应用测试支持 `-OutputDirectory` 指定测试程序输出目录。进程外 Word 集成测试不能代替真实 VSTO 双击接入验证；该行为需在正常启动的桌面 Word 中检查。
+
+`--word-monitors` 和 `--word-monitors-warm`（包含在 `Test-Application.ps1 -Word` 中）枚举当前显示器，将测试专用 Word 窗口依次移到各屏并返回首屏，以系统 DPI 上下文调用双击入口，检查命中、上下文恢复、动画边界、预览所在屏幕与关闭后的选区。两者分别覆盖立即打开与预热完成后打开，并核对 PMv2 HWND、当前原生/WPF DPI、按钮物理尺寸和命中区域，以及已知 200×120 图片的100%、120%旋转和适应窗口尺寸与中心。`--viewer-dpi`（包含在 `-Viewer` 中）使用测试专用原生来源窗口，让同一预览 HWND 在显示器间往返，验证真实 DPI 消息后的固定物理比例与适应模式重算。仅有一屏时不能覆盖跨屏 DPI 变化；混合缩放、相同缩放和左侧/上方副屏需分别在对应显示配置下运行。测试进程固定自身 DPI 模式以稳定合成鼠标输入，生产代码不修改 Word 进程的 DPI 设置。
+
+`Test-PreviewColdStart.ps1` 交错运行关闭预热、等待预热完成、控制器创建后立即触发三种方式，每个样本启动独立测试进程和 Word 实例，使用 GDI+ 生成夹具，避免提前执行 WPF 编码/渲染。输出首次/再次打开耗时、控制器构造及预热提前量、预热阶段耗时和进程私有内存变化；原始日志、samples.json 和含中位数/P95 的 summary.csv 默认写入 artifacts/warmup-cold。内存快照包含 CLR/WPF 缓存和堆保留，不代表临时窗口的存活内存。测量不包含 Word 启动到插件加载的真实 VSTO 时间，也不是冷机器或显示器扫描输出测量。
+
+冷进程测试仅在自己的测试进程中固定系统 DPI 感知模式，避免 WPF 初始化改变合成鼠标坐标的解释；生产代码不修改 Word 的 DPI 模式。运行基准时避免外部鼠标输入。仅合成图片命中被拒绝的夹具允许以全新进程补样（默认最多两次，原始失败日志保留）；实际代码异常和超时直接终止。`-Resume` 可接续相同构建和样本数的中断批次，构建指纹包含测试程序、DLL 和配置文件；其他条件应保持一致。
+
+定位性能测试离线生成 DOCX，再在测试专用 Word 实例中打开；不通过 COM 批量编辑或强制全文分页。报告输出至 `artifacts/locate-performance.md`，区分原生首次布局、热定位、远距离、重复与近距离定位，并采样完成后两秒的窗口响应和 Word CPU。首次打开与原生分页耗时不能视为动画耗时；合成样本不代表所有真实文档。每个场景设有超时保护，只会终止该测试新建的 Word 进程。
 
 应用测试的每组进程默认等待 300 秒，只有实际退出且退出码为 0 才算通过；输出 `PASS` 后卡在退出清理也算超时。超时后终止该测试进程，最多等待 5 秒确认退出，再间隔 2 秒重试当前组一次。断言失败、非零退出、启动失败和构建失败不重试；重试成功仍保留首次超时警告。Word 测试超时后若仍有 Word 实例运行，会报告 PID 并停止重试，须先关闭残留实例。
 
@@ -86,15 +117,17 @@
 
 安装包独立构建 Release，隔离开发加载项注册和信任写入，不替换 Debug 注册。构建验证 VSTO 清单签名和发布依赖摘要；产物为 `WordLens-<版本>-win-x64-setup.exe` 及 `.sha256`，版本来自 `Directory.Build.props`。
 
+安装包构建会在仓库根目录存在 `.git`（目录或 worktree 文件）且 Git 可读取 HEAD 时，将完整 commit ID 写入 Viewer 程序集元数据。仓库按钮 tooltip 保留第一行应用名与版本号，第二行显示 `Commit: ` 和前 7 位小写 commit ID；未提交修改不添加额外标记。普通 Debug、Release 开发构建保持原 tooltip。源码包没有 `.git`、未安装 Git、没有提交或读取失败时，省略 commit 信息，不阻断打包；运行时不依赖 Git。
+
 | 默认目录 | 用途 |
 | --- | --- |
 | artifacts/installer | 打包中间文件，每次构建前清空 |
-| artifacts/installer-tools | Inno Setup 与 VSTO Runtime 公共依赖缓存 |
+| artifacts/installer-tools | Inno Setup 构建工具缓存 |
 | artifacts/releases | 安装 EXE 和 SHA-256 校验文件 |
 
 安装包构建须串行执行。指定 `OutputDirectory` 后，中间文件和产物写入其 `installer`、`releases` 子目录，相对路径按调用者当前目录解析；公共缓存仍使用仓库的 `artifacts/installer-tools`。
 
-固定依赖版本、下载地址和摘要由 `installer/Dependencies.json` 管理。构建自动准备 Inno Setup x64 便携版和微软 VSTO Runtime 离线包，校验摘要、发布者及版本，有效缓存可离线复用；构建时不运行 VSTO Runtime 安装程序。已有安装程序缓存验证失败时终止，需删除对应缓存后重试；Inno Setup 部署文件损坏时从已验证安装程序重新部署。
+固定依赖由 installer/Dependencies.json 管理。构建只准备 Inno Setup 工具。安装器在缺失 VSTO Runtime 时才下载运行库。更新清单前，从微软官方下载并核对有效的 Microsoft Corporation Authenticode 签名和文件版本，再记录 HTTPS 地址和 SHA-256。
 
 构建脚本还支持 `-CertificateThumbprint` 和 `-ChineseMessagesPath`，不提供 `IsccPath` 或 `RuntimePath` 参数。简体中文安装器翻译保留来源署名；Inno Setup 许可见[官方说明](https://jrsoftware.org/isorder.php)。安装包的权限、签名提示及运行库行为见[安装说明](../installer/Installation.md#安装与升级)。
 

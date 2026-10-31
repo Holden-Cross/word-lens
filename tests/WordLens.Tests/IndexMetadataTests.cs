@@ -9,6 +9,23 @@ namespace WordLens.Tests {
             string xml = Package(Drawing("1") + Drawing("2", "<a:srcRect l='25000'/>") +
                 Drawing("3").Replace("wp:inline", "wp:anchor"));
             var batch = FlatOpcReader.ReadMetadataBatch(xml, 2);
+            var package = new FlatOpcPackage(xml);
+            Check(package.DrawingIds(true).SequenceEqual(new[] { "1", "2" }) &&
+                package.DrawingIds(false).SequenceEqual(new[] { "3" }), "Parsed package preserves instance IDs");
+            var metadata = package.Read(Guid.Empty, "2", "2", true, true);
+            var snapshot = System.Threading.Tasks.Task.Run(() => package.Read(Guid.Empty, "2", "2", true)).GetAwaiter().GetResult();
+            Check(metadata.GetBytes().Length == 0 && snapshot.GetBytes().SequenceEqual(new byte[] { 1, 2, 3 }) &&
+                snapshot.Crop.Left == metadata.Crop.Left && metadata.Crop.Left == 25000,
+                "Preflight and background read share package and preserve crop");
+            var malformed = new FlatOpcPackage(Package(Drawing("1")).Replace(">AQID<", ">invalid base64<"));
+            Check(malformed.Read(Guid.Empty, "1", "1", true, true).ContentType == "image/png",
+                "Preflight defers binary decoding");
+            bool invalidBinary = false;
+            try {
+                malformed.Read(Guid.Empty, "1", "1", true);
+            }
+            catch (FormatException) { invalidBinary = true; }
+            Check(invalidBinary, "Malformed binary fails in full read");
             Check(batch.Length == 3 && batch.All(m => m.ErrorCode == null), "Batch validates mixed paragraph drawings");
             Check(batch[0].Inline && batch[0].Ordinal == 0 && batch[1].DrawingId == "2" && !batch[2].Inline,
                 "Batch preserves inline ordinals and floating identity");

@@ -18,12 +18,34 @@ namespace WordLens.Tests {
             string recoveryDirectory = Path.Combine(Path.GetTempPath(), "WordLensTestRecovery-" + Guid.NewGuid().ToString("N"));
             ExportRecovery.RecoveryDirectory = recoveryDirectory;
             try {
-                if (args.Length == 3 && args[0] == "--export-recovery-orphan") {
+                if (args.Any(arg => arg.StartsWith("--word", StringComparison.Ordinal) || arg == "--index-startup")) {
+                    Console.WriteLine("Do not interact with the computer during Word desktop tests. Switching windows, clicking, scrolling, or typing can interrupt Locate.");
+                }
+                if (args.Length == 3 && args[0] == "--preview-cold-sample") {
+                    ColdStartupSample(args[1], args[2]);
+                }
+                else if (args.Contains("--viewer-warmup")) {
+                    ViewerWarmupTests();
+                }
+                else if (args.Contains("--viewer-runtime")) {
+                    ViewerRuntimeTests();
+                }
+                else if (args.Contains("--preview-startup-performance")) {
+                    int scenarioArgument = Array.IndexOf(args, "--scenario");
+                    if (scenarioArgument >= 0 && scenarioArgument + 1 >= args.Length) {
+                        throw new ArgumentException("--scenario requires a value");
+                    }
+                    StartupPerformanceProbe(!args.Contains("--no-warmup"), scenarioArgument < 0 ? null : args[scenarioArgument + 1]);
+                }
+                else if (args.Contains("--preview-startup")) {
+                    StartupIndexProbe(openingOnly: true);
+                }
+                else if (args.Length == 3 && args[0] == "--export-recovery-orphan") {
                     var orphan = ExportRecovery.Register(args[2], args[1]);
                     File.WriteAllText(orphan.TemporaryPath, "orphan");
                     Environment.Exit(0);
                 }
-                if (args.Contains("--index-cache")) {
+                else if (args.Contains("--index-cache")) {
                     DocumentIndexCacheProbe();
                     DocumentIndexResumeProbe();
                 }
@@ -103,8 +125,26 @@ namespace WordLens.Tests {
                 else if (args.Contains("--viewer-transitions")) {
                     TransitionViewerTests();
                 }
+                else if (args.Contains("--viewer-dpi")) {
+                    ViewerDpiTests();
+                }
+                else if (args.Contains("--word-locate-performance-cold")) {
+                    LocatePerformanceProbe(true);
+                }
+                else if (args.Contains("--word-locate-performance")) {
+                    LocatePerformanceProbe();
+                }
+                else if (args.Contains("--word-locate-scroll")) {
+                    LocateScrollProbe();
+                }
                 else if (args.Contains("--word-viewport")) {
                     SourceViewportProbe();
+                }
+                else if (args.Contains("--word-monitors")) {
+                    WordMonitorTests();
+                }
+                else if (args.Contains("--word-monitors-warm")) {
+                    WordMonitorTests(waitForWarmup: true);
                 }
                 else if (args.Contains("--word-transitions")) {
                     WordTransitionTests();
@@ -131,6 +171,8 @@ namespace WordLens.Tests {
                     Interactive();
                 }
                 else {
+                    WindowDpiTests();
+                    RepositoryToolTipTests();
                     UnitTests();
                 }
 
@@ -139,6 +181,10 @@ namespace WordLens.Tests {
             }
             catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
             finally {
+                if (testRuntime != null) {
+                    testRuntime.Dispose();
+                    WaitUntil(() => testRuntime.Stopped.IsCompleted);
+                }
                 if (Directory.Exists(recoveryDirectory)) {
                     Directory.Delete(recoveryDirectory, true);
                 }
@@ -261,6 +307,20 @@ namespace WordLens.Tests {
             finally { Directory.Delete(folder, true); }
         }
         private static void UnitTests() {
+            Check(!typeof(WordController).Assembly.GetReferencedAssemblies().Any(name => name.Name.StartsWith("UIAutomation", StringComparison.Ordinal)),
+                "Word layer has no UI Automation assembly dependency");
+            using (var exportCancellation = new CancellationTokenSource()) {
+                int reads = 0;
+                try {
+                    PictureSource.CaptureWithReader(null, true, null, range => {
+                        reads++;
+                        exportCancellation.Cancel();
+                        return Package(Drawing("1"));
+                    }, exportCancellation.Token);
+                    throw new Exception("Canceled extraction must not continue parsing or fallback");
+                }
+                catch (OperationCanceledException) { Check(reads == 1, "Cancellation after XML extraction stops parsing and fallback exports"); }
+            }
             ExportRecoveryTests();
             TransitionGeometryTests();
             SvgIconTests();
@@ -439,7 +499,7 @@ namespace WordLens.Tests {
                     System.Windows.Automation.AutomationProperties.GetName(toolbarPrevious) == (string)previous.ToolTip &&
                     System.Windows.Automation.AutomationProperties.GetName(toolbarNext) == (string)next.ToolTip,
                     "Toolbar navigation shares translated tooltips and accessible names: " + culture);
-                Check(Equals(repositoryButton.ToolTip, "WordLens v" + typeof(ViewerWindow).Assembly.GetName().Version.ToString(3)) &&
+                Check(Equals(repositoryButton.ToolTip, RepositoryInfo.ToolTip) &&
                     System.Windows.Automation.AutomationProperties.GetName(repositoryButton) == (culture == "zh-CN" ? "GitHub 仓库" : "GitHub repository"),
                     "Repository retains version tooltip and translated accessible name: " + culture);
             }
@@ -477,7 +537,8 @@ namespace WordLens.Tests {
                 System.Windows.Input.KeyboardNavigation.GetTabIndex(next) == 4 &&
                 System.Windows.Input.KeyboardNavigation.GetTabIndex(toolbarPrevious) == 5 &&
                 System.Windows.Input.KeyboardNavigation.GetTabIndex(toolbarNext) == 6 &&
-                System.Windows.Input.KeyboardNavigation.GetTabIndex(FindVisual<System.Windows.Controls.Button>(window, "ZoomOutButton")) == 7,
+                System.Windows.Input.KeyboardNavigation.GetTabIndex(FindVisual<System.Windows.Controls.Button>(window, "LocateButton")) == 7 &&
+                System.Windows.Input.KeyboardNavigation.GetTabIndex(FindVisual<System.Windows.Controls.Button>(window, "ZoomOutButton")) == 8,
                 "Tab order starts with close, language, repository, navigation and toolbar");
             languageButton.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
             Check(languageButton.ContextMenu.IsOpen && ReferenceEquals(languageButton.ContextMenu.PlacementTarget, languageButton) &&
@@ -656,7 +717,9 @@ namespace WordLens.Tests {
             Check(language.ActualWidth == 44 && language.ActualHeight == 44 && close.ActualWidth == 44 && close.ActualHeight == 44 &&
                 Math.Abs(closePosition.X - languagePosition.X - 52) < .001 && Math.Abs(closePosition.Y - languagePosition.Y) < .001 &&
                 Math.Abs(closePosition.Y - edge) < .001 && Math.Abs(window.ActualWidth - closePosition.X - close.ActualWidth - edge) < .001,
-                "Language sits left of close with matching size, eight-pixel gap and responsive edge margin");
+                "Language sits left of close with matching size, eight-pixel gap and responsive edge margin" +
+                " window=" + window.ActualWidth + "," + window.ActualHeight + " language=" + languagePosition +
+                " close=" + closePosition + " size=" + close.ActualWidth + "," + close.ActualHeight + " edge=" + edge);
             Check(repository.ActualWidth == 44 && repository.ActualHeight == 44 &&
                 Math.Abs(languagePosition.X - repositoryPosition.X - 52) < .001 && Math.Abs(languagePosition.Y - repositoryPosition.Y) < .001,
                 "Repository sits left of language with matching size and eight-pixel gap");

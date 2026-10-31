@@ -7,15 +7,23 @@ PrivilegesRequired=lowest
 Uninstallable=no
 OutputDir={#Output}
 OutputBaseFilename=runtime-removal-tests
+[CustomMessages]
+RuntimeFailed=Runtime failed
+RuntimeCacheFailed=Cache failed
+Restart=Restart
+Failed=Failed
 [Code]
 var Present, ValidPackage, LaunchOK, ThrowOnValidation, ThrowOnDetection, Removed: Boolean;
     ExitCode, Launches, Detections, Validations, Checks: Integer;
-    Report: String;
+    Report, DownloadError: String;
+    Downloads, Saves, Records: Integer;
+    Consent, InstallSucceeds: Boolean;
 
 function RuntimeDetected(): Boolean;
 begin
   Detections := Detections + 1;
   if ThrowOnDetection then RaiseException('Simulated runtime detection failure');
+  if InstallSucceeds and (Launches > 0) then begin Result := True; exit; end;
   Result := Present and ((Launches = 0) or (not Removed));
 end;
 function RuntimePackageValid(Path: String): Boolean;
@@ -30,6 +38,22 @@ begin
   Code := ExitCode;
   Result := LaunchOK;
 end;
+function ConfirmRuntimeDownload(): Boolean;
+begin Result := Consent; end;
+function DownloadRuntime(Path: String): String;
+begin Downloads := Downloads + 1; Result := DownloadError; end;
+function LaunchRuntime(Path: String; var Code: Integer): Boolean;
+begin Launches := Launches + 1; Code := ExitCode; Result := LaunchOK; end;
+function SavePendingRuntime(Path: String): Boolean;
+begin Saves := Saves + 1; Result := ValidPackage; end;
+function RunHelper(Command: String): Boolean;
+begin
+  Result := Command = 'runtime-installed';
+  if Result then Records := Records + 1;
+end;
+function SetupFailure(): String;
+begin Result := 'Helper failed'; end;
+#include "../../installer/RuntimeInstall.iss"
 #include ProductionInclude
 #include WizardInclude
 
@@ -41,6 +65,7 @@ begin
 end;
 procedure Reset();
 begin
+  Downloads := 0; Records := 0; Saves := 0; Consent := True; InstallSucceeds := False; DownloadError := '';
   Present := True; ValidPackage := True; LaunchOK := True;
   Removed := True; ThrowOnValidation := False; ThrowOnDetection := False;
   ExitCode := 0; Launches := 0; Detections := 0; Validations := 0;
@@ -50,6 +75,25 @@ var RemovalResult: TRuntimeRemovalResult;
 begin
   Result := False;
   try
+    Reset();
+    Check((PrepareRuntime() = '') and (Downloads = 0) and (Launches = 0) and (Records = 0), 'preinstalled or manually installed runtime works offline');
+    Reset(); ThrowOnDetection := True;
+    Check((PrepareRuntime() <> '') and (Downloads = 0), 'detection error stops before download');
+    Reset(); Present := False; Consent := False;
+    Check((PrepareRuntime() <> '') and (Downloads = 0), 'declining download stops setup');
+    Reset(); Present := False; DownloadError := 'offline or verification failure';
+    Check((PrepareRuntime() = DownloadError) and (Launches = 0), 'download failure stops before elevation');
+    Reset(); Present := False; LaunchOK := False;
+    Check((PrepareRuntime() <> '') and (Saves = 0) and (Records = 0), 'denied elevation leaves no ownership record');
+    Reset(); Present := False;
+    Check((PrepareRuntime() <> '') and (Saves = 0), 'installation requires a successful second detection');
+    Reset(); Present := False; InstallSucceeds := True;
+    Check((PrepareRuntime() = '') and (Downloads = 1) and (Saves = 1) and (Records = 1), 'successful installation saves package and ownership');
+    Reset(); Present := False; ExitCode := 3010;
+    Check((PrepareRuntime() = 'Restart') and (Saves = 1) and (Records = 1), 'reboot saves package and ownership before exiting');
+    Present := True; Removed := False;
+    Check((PrepareRuntime() = '') and (Downloads = 1) and (Records = 1), 'retry after restart reuses installation');
+    Reset();
     Check(InteractiveUninstallRequested() = (ExpandConstant('{param:expectinteractive|false}') = 'true'),
       'interactive switch matches only the complete argument, case insensitively');
     Check(not UninstallMayProceed(True, False), 'interactive mode requires explicit confirmation');
@@ -93,7 +137,7 @@ begin
     Check((RemovalResult = rrRemoved) and (Launches = 1) and (Detections = 2), 'success verifies runtime disappeared');
     Reset(); Removed := False;
     Check(RemoveSelectedRuntime(True, 'unused') = rrFailed, 'zero exit code with runtime still present reports failure');
-    Report := Report + IntToStr(Checks) + ' runtime removal checks passed.' + #13#10;
+    Report := Report + IntToStr(Checks) + ' runtime checks passed.' + #13#10;
   except
     Report := Report + 'FAIL ' + GetExceptionMessage + #13#10;
   end;

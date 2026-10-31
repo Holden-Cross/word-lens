@@ -35,6 +35,8 @@ namespace WordLens.Viewer {
         private readonly Image image = new Image { Stretch = Stretch.Fill };
         private readonly StackPanel messages = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         private readonly TextBlock status = new TextBlock { Foreground = Brushes.White, FontSize = 18, TextWrapping = TextWrapping.Wrap, MaxWidth = 600, TextAlignment = TextAlignment.Center };
+        private readonly Image imageLoader = TablerIcons.Create("loader", 48);
+        private readonly RotateTransform imageLoaderRotation = new RotateTransform();
         private readonly TextBlock number = new TextBlock {
             Foreground = Brushes.White,
             FontSize = 14,
@@ -50,13 +52,28 @@ namespace WordLens.Viewer {
         private readonly PreviewState state = new PreviewState();
         private readonly CancellationTokenSource exportCancellation = new CancellationTokenSource();
         private BitmapSource bitmap;
-        private bool entranceStarted, closed, dragging, saving, copying, composing;
+        private bool entranceStarted, closed, dragging, saving, copying, composing, locating, locateClose;
         private Point lastPointer;
         private double dpiX = 1, dpiY = 1;
+        private bool monitorLayoutPending, monitorPlacementPending;
         private int index, count = 1;
         private int activeOperations;
         private TaskCompletionSource<bool> operationsCompleted;
         internal Task WaitForOperationsAsync() => activeOperations == 0 ? Task.CompletedTask : operationsCompleted.Task;
+        internal void ReleaseSessionCallbacks() {
+            NavigateRequested = null;
+            RetryRequested = null;
+            SaveRequested = null;
+            CopyRequested = null;
+            LocateRequested = null;
+            ClosingStarted = null;
+            BeforeFinalClose = null;
+            CloseTargetRequested = null;
+            CloseTargetRequestedAsync = null;
+            BeforeFinalCloseAsync = null;
+            TransitionMeasured = null;
+            FirstImageRendered = null;
+        }
         private void StartOperation() {
             if (activeOperations++ == 0) {
                 operationsCompleted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -67,11 +84,13 @@ namespace WordLens.Viewer {
                 operationsCompleted.TrySetResult(true);
             }
         }
-        private string statusKey = "Loading", noticeKey;
+        private bool imageLoading = true;
+        private string statusKey, noticeKey;
         public event Action<int> NavigateRequested;
         public event Action RetryRequested;
         public event Action SaveRequested;
         public event Action CopyRequested;
+        public event Action LocateRequested;
         public event Action ClosingStarted;
         public event Action BeforeFinalClose;
         public Func<Rect?> CloseTargetRequested {
@@ -116,6 +135,11 @@ namespace WordLens.Viewer {
             entranceLayer.Children.Add(imageHost);
             canvas.Children.Add(entranceLayer);
             canvas.Children.Add(transitionCanvas);
+            imageLoader.Name = "ImageLoader";
+            imageLoader.RenderTransformOrigin = new Point(.5, .5);
+            imageLoader.RenderTransform = imageLoaderRotation;
+            imageLoader.Visibility = Visibility.Collapsed;
+            messages.Children.Add(imageLoader);
             messages.Children.Add(status);
             messages.Children.Add(MakeButton("Retry", "refresh", () => RetryRequested?.Invoke(), 36));
             canvas.Children.Add(messages);
@@ -142,13 +166,13 @@ namespace WordLens.Viewer {
             layers.Children.Add(topRight);
             layers.Children.Add(previous);
             layers.Children.Add(next);
-            AddGroup(MakeButton("ToolbarPrevious", "chevron-left", () => NavigateRequested?.Invoke(-1)), MakeButton("ToolbarNext", "chevron-right", () => NavigateRequested?.Invoke(1)));
+            AddGroup(MakeButton("ToolbarPrevious", "chevron-left", () => NavigateRequested?.Invoke(-1)), MakeButton("ToolbarNext", "chevron-right", () => NavigateRequested?.Invoke(1)), MakeButton("Locate", "focus-2", RequestLocate));
             AddGroup(MakeButton("ZoomOut", "minus", () => Zoom(-1)), percent, MakeButton("ZoomIn", "plus", () => Zoom(1)));
             AddGroup(MakeButton("Fit", "arrows-maximize", () => Transform(() => state.Fit())), MakeButton("Actual", "zoom-reset", () => Transform(() => state.ActualSize())));
             AddGroup(MakeButton("Counterclockwise", "rotate", () => Transform(() => state.Rotate(-1))), MakeButton("Clockwise", "rotate-clockwise", () => Transform(() => state.Rotate(1))));
             AddGroup(MakeButton("Save", "download", () => SaveRequested?.Invoke()), MakeButton("Copy", "copy", () => CopyRequested?.Invoke()));
             int tabIndex = 5;
-            foreach (string key in new[] { "ToolbarPrevious", "ToolbarNext", "ZoomOut", "ZoomIn", "Fit", "Actual", "Counterclockwise", "Clockwise", "Save", "Copy" }) {
+            foreach (string key in new[] { "ToolbarPrevious", "ToolbarNext", "Locate", "ZoomOut", "ZoomIn", "Fit", "Actual", "Counterclockwise", "Clockwise", "Save", "Copy" }) {
                 KeyboardNavigation.SetTabIndex(buttons[key], tabIndex++);
             }
 
@@ -167,7 +191,7 @@ namespace WordLens.Viewer {
             position.Children.Add(indexLoader);
             bottom.Children.Add(CreateNoticeBar(tabIndex));
             bottom.Children.Add(position);
-            bottom.Children.Add(new Border { Name = "ToolbarSurface", Style = (Style)Resources["ViewerPanel"], Padding = new Thickness(12, 4, 12, 4), Child = groups });
+            bottom.Children.Add(new Border { Name = "ToolbarSurface", HorizontalAlignment = HorizontalAlignment.Center, Style = (Style)Resources["ViewerPanel"], Padding = new Thickness(12, 4, 12, 4), Child = groups });
             layers.Children.Add(bottom);
             controlLayers.Add(topRight);
             controlLayers.Add(previous);
@@ -212,6 +236,7 @@ namespace WordLens.Viewer {
             PreviewKeyDown += KeyCommand;
             Closing += AnimateClosing;
             SourceInitialized += (s, e) => { var helper = new WindowInteropHelper(this); helper.Owner = sourceHandle; HwndSource.FromHwnd(helper.Handle).AddHook(WindowMessage); PlaceOnMonitor(); };
+            DpiChanged += (s, e) => { EndDrag(); QueueMonitorLayout(sourceHandle != IntPtr.Zero); };
             Loaded += (s, e) => {
                 if (!entranceStarted && !IsClosing) {
                     entranceStarted = true;
@@ -222,7 +247,7 @@ namespace WordLens.Viewer {
                 }
                 close.Focus();
             };
-            Closed += (s, e) => { closed = true; SetIndexLoading(false); EndDrag(); ResetPictureEntrance(); mask.BeginAnimation(OpacityProperty, null); exportCancellation.Cancel(); image.Source = null; bitmap = null; CloseTargetRequested = null; };
+            Closed += (s, e) => { CompositionTarget.Rendering -= MeasureFirstImage; closed = true; SetIndexLoading(false); SetLoaderLoading(imageLoader, imageLoaderRotation, false); EndDrag(); ResetPictureEntrance(); mask.BeginAnimation(OpacityProperty, null); exportCancellation.Cancel(); image.Source = null; bitmap = null; CloseTargetRequested = null; };
             RefreshText();
             UpdateButtons();
         }
@@ -246,7 +271,7 @@ namespace WordLens.Viewer {
             return button;
         }
         private void AddGroup(params UIElement[] controls) {
-            var group = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 0, 6, 0) };
+            var group = new StackPanel { Orientation = Orientation.Horizontal };
             foreach (var control in controls) {
                 group.Children.Add(control);
             }
@@ -258,11 +283,14 @@ namespace WordLens.Viewer {
             foreach (var pair in buttons) {
                 string key = pair.Key == "ToolbarPrevious" ? "Previous" : pair.Key == "ToolbarNext" ? "Next" : pair.Key;
                 string text = Text(key);
-                pair.Value.ToolTip = pair.Key == "Repository" ? "WordLens v" + typeof(ViewerWindow).Assembly.GetName().Version.ToString(3) : text;
+                pair.Value.ToolTip = pair.Key == "Repository" ? RepositoryInfo.ToolTip : text;
                 AutomationProperties.SetName(pair.Value, text);
             }
             AutomationProperties.SetName(image, Text("CroppedImage"));
             status.Text = statusKey == null ? "" : Text(statusKey);
+            status.Visibility = statusKey == null ? Visibility.Collapsed : Visibility.Visible;
+            AutomationProperties.SetName(imageLoader, Text("Loading"));
+            SetLoaderLoading(imageLoader, imageLoaderRotation, imageLoading);
             number.Text = string.Format(CultureInfo.CurrentCulture, Text("Position"), index + 1, count);
             RefreshNotice();
 
@@ -280,15 +308,18 @@ namespace WordLens.Viewer {
             UpdateButtons();
         }
         private void SetIndexLoading(bool loading) {
-            if (loading == (indexLoader.Visibility == Visibility.Visible)) {
+            SetLoaderLoading(indexLoader, indexLoaderRotation, loading);
+        }
+        private static void SetLoaderLoading(Image loader, RotateTransform rotation, bool loading) {
+            if (loading == (loader.Visibility == Visibility.Visible)) {
                 return;
             }
-            indexLoader.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
-            indexLoaderRotation.BeginAnimation(RotateTransform.AngleProperty, loading
-                ? CreateIndexLoaderAnimation()
+            loader.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
+            rotation.BeginAnimation(RotateTransform.AngleProperty, loading
+                ? CreateLoaderAnimation()
                 : null);
         }
-        private static DoubleAnimationUsingKeyFrames CreateIndexLoaderAnimation() {
+        private static DoubleAnimationUsingKeyFrames CreateLoaderAnimation() {
             var animation = new DoubleAnimationUsingKeyFrames {
                 Duration = TimeSpan.FromMilliseconds(1440),
                 RepeatBehavior = RepeatBehavior.Forever
@@ -314,7 +345,8 @@ namespace WordLens.Viewer {
             bitmap = null;
             image.Source = null;
             picture.Visibility = Visibility.Collapsed;
-            statusKey = "Loading";
+            imageLoading = true;
+            statusKey = null;
             messages.Visibility = Visibility.Visible;
             noticeKey = null;
             RefreshText();
@@ -333,8 +365,11 @@ namespace WordLens.Viewer {
             state.Reset(source.PixelWidth, source.PixelHeight, Math.Max(1, canvas.ActualWidth * dpiX), Math.Max(1, canvas.ActualHeight * dpiY));
             picture.Opacity = 0;
             picture.Visibility = Visibility.Visible;
+            imageLoading = false;
             statusKey = null;
             status.Text = "";
+            status.Visibility = Visibility.Collapsed;
+            SetLoaderLoading(imageLoader, imageLoaderRotation, false);
             messages.Visibility = Visibility.Collapsed;
             picture.LayoutUpdated += PictureLayoutReady;
             ApplyTransform();
@@ -352,14 +387,15 @@ namespace WordLens.Viewer {
             bitmap = null;
             picture.Visibility = Visibility.Collapsed;
             messages.Visibility = Visibility.Visible;
+            imageLoading = false;
             statusKey = code == "InstanceInvalid" ? "InstanceInvalid" : "LoadFailed";
             RefreshText();
             UpdateButtons();
             ChangePresentation(true);
         }
         private void UpdateButtons() {
-            buttons["ToolbarPrevious"].IsEnabled = buttons["Previous"].IsEnabled = index > 0;
-            buttons["ToolbarNext"].IsEnabled = buttons["Next"].IsEnabled = index >= 0 && index < count - 1;
+            buttons["ToolbarPrevious"].IsEnabled = buttons["Previous"].IsEnabled = !locating && index > 0;
+            buttons["ToolbarNext"].IsEnabled = buttons["Next"].IsEnabled = !locating && index >= 0 && index < count - 1;
             foreach (string key in new[] { "ZoomOut", "ZoomIn", "Fit", "Actual", "Counterclockwise", "Clockwise" }) {
                 buttons[key].IsEnabled = bitmap != null;
             }
@@ -368,7 +404,32 @@ namespace WordLens.Viewer {
             buttons["ZoomIn"].IsEnabled = bitmap != null && state.CanZoomIn;
             buttons["Save"].IsEnabled = bitmap != null && !saving;
             buttons["Copy"].IsEnabled = bitmap != null && !copying;
-            buttons["Retry"].Visibility = statusKey != null && statusKey != "Loading" ? Visibility.Visible : Visibility.Collapsed;
+            buttons["Retry"].Visibility = statusKey != null ? Visibility.Visible : Visibility.Collapsed;
+            buttons["Locate"].IsEnabled = bitmap != null && !locating && !IsClosing;
+        }
+        private void RequestLocate() {
+            if (IsClosing || locating || bitmap == null || LocateRequested == null) {
+                return;
+            }
+            locating = true;
+            EndDrag();
+            UpdateButtons();
+            LocateRequested.Invoke();
+        }
+        internal void CompleteLocate(bool success) {
+            if (IsClosing) {
+                return;
+            }
+            locating = false;
+            UpdateButtons();
+            if (success) {
+                locateClose = true;
+                Close();
+            }
+            else {
+                noticeKey = "LocateFailed";
+                RefreshText();
+            }
         }
         private void UpdatePercent() {
             percent.Text = bitmap == null ? "—" : state.Scale < .0001 ? state.Scale.ToString("0.###E+0", CultureInfo.CurrentCulture) + " ×" : state.Scale.ToString("0.##%", CultureInfo.CurrentCulture);
@@ -444,9 +505,15 @@ namespace WordLens.Viewer {
             dpiY = matrix.M22;
         }
         private void UpdateViewport() {
-            ViewportChanging();
+            double previousDpiX = dpiX, previousDpiY = dpiY;
             UpdateDpi();
-            state.Resize(canvas.ActualWidth * dpiX, canvas.ActualHeight * dpiY);
+            double width = canvas.ActualWidth * dpiX, height = canvas.ActualHeight * dpiY;
+            if (Math.Abs(state.ViewWidth - width) < .01 && Math.Abs(state.ViewHeight - height) < .01 &&
+                previousDpiX == dpiX && previousDpiY == dpiY) {
+                return;
+            }
+            ViewportChanging();
+            state.Resize(width, height);
             ApplyTransform();
         }
         private void ApplyTransform() {
@@ -492,6 +559,10 @@ namespace WordLens.Viewer {
                 Close();
                 return;
             }
+            if (locating) {
+                e.Handled = true;
+                return;
+            }
             if (composing || e.Key == Key.ImeProcessed || e.Key == Key.DeadCharProcessed) {
                 return;
             }
@@ -531,6 +602,12 @@ namespace WordLens.Viewer {
                     case Key.F:
                         if (modifiers == ModifierKeys.None) {
                             key = "Fit";
+                        }
+
+                        break;
+                    case Key.L:
+                        if (modifiers == ModifierKeys.None) {
+                            key = "Locate";
                         }
 
                         break;
@@ -682,14 +759,59 @@ namespace WordLens.Viewer {
             var monitor = MonitorFromWindow(sourceHandle, 2);
             var info = new MonitorInfo { Size = Marshal.SizeOf(typeof(MonitorInfo)) };
             if (GetMonitorInfo(monitor, ref info)) {
-                SetWindowPos(new WindowInteropHelper(this).Handle, IntPtr.Zero, info.Monitor.Left, info.Monitor.Top, info.Monitor.Right - info.Monitor.Left, info.Monitor.Bottom - info.Monitor.Top, 0x0014);
+                var handle = new WindowInteropHelper(this).Handle;
+                if (!GetWindowRect(handle, out RectNative current) || current.Left != info.Monitor.Left || current.Top != info.Monitor.Top ||
+                    current.Right != info.Monitor.Right || current.Bottom != info.Monitor.Bottom) {
+                    SetWindowPos(handle, IntPtr.Zero, info.Monitor.Left, info.Monitor.Top,
+                        info.Monitor.Right - info.Monitor.Left, info.Monitor.Bottom - info.Monitor.Top, 0x0014);
+                }
             }
 
+            // WPF processes WM_DPICHANGED after our hook; finish its measure/arrange
+            // before using the new TransformToDevice or starting a picture animation.
+            UpdateLayout();
             UpdateViewport();
+            MeasureDpi();
+        }
+        private void QueueMonitorLayout(bool reposition) {
+            if (closed) {
+                return;
+            }
+            monitorPlacementPending |= reposition;
+            if (monitorLayoutPending) {
+                return;
+            }
+            monitorLayoutPending = true;
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() => {
+                monitorLayoutPending = false;
+                bool place = monitorPlacementPending;
+                monitorPlacementPending = false;
+                if (closed) {
+                    return;
+                }
+                if (place) {
+                    PlaceOnMonitor();
+                }
+                else {
+                    // Ownerless standalone hosts can explicitly resize their
+                    // windows. WPF owns their DPI size; keep that chosen size.
+                    UpdateLayout();
+                    UpdateViewport();
+                    MeasureDpi();
+                }
+            }));
+        }
+        [Conditional("DEBUG")]
+        private void MeasureDpi() {
+            var handle = new WindowInteropHelper(this).Handle;
+            TransitionMeasured?.Invoke(string.Format(CultureInfo.InvariantCulture,
+                "ViewerDpi Context={0:X} Native={1} Wpf={2:F3},{3:F3} Viewport={4:F1},{5:F1}",
+                GetWindowDpiAwarenessContext(handle).ToInt64(), GetDpiForWindow(handle), dpiX, dpiY,
+                canvas.ActualWidth * dpiX, canvas.ActualHeight * dpiY));
         }
         private IntPtr WindowMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled) {
             if (message == 0x007e || message == 0x02e0) {
-                Dispatcher.BeginInvoke(new Action(PlaceOnMonitor));
+                QueueMonitorLayout(message == 0x007e || sourceHandle != IntPtr.Zero);
             }
             return IntPtr.Zero;
         }
@@ -719,6 +841,9 @@ namespace WordLens.Viewer {
         [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
         [DllImport("user32.dll", CharSet = CharSet.Auto)] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
         [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int width, int height, uint flags);
+        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out RectNative rect);
+        [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern IntPtr GetWindowDpiAwarenessContext(IntPtr hwnd);
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
         [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr window);

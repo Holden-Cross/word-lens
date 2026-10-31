@@ -80,6 +80,7 @@ namespace WordLens.Word {
         private Action refreshCursor;
         private Action publishEntries;
         private Dispatcher ownerDispatcher;
+        private CancellationToken exportToken;
         private Progress progress;
 
         private void Add(PictureIndexEntry entry, List<PictureIndexEntry> result) {
@@ -111,10 +112,12 @@ namespace WordLens.Word {
         }
         private string Export(WordInterop.Range range) {
             ownerDispatcher.VerifyAccess();
+            exportToken.ThrowIfCancellationRequested();
             var clock = Stopwatch.StartNew();
             try {
                 ExportCount++;
                 string xml = range.WordOpenXML;
+                exportToken.ThrowIfCancellationRequested();
                 PeakXmlCharacters = Math.Max(PeakXmlCharacters, xml?.Length ?? 0);
                 return xml;
             }
@@ -184,6 +187,7 @@ namespace WordLens.Word {
             Progress resume = null, Action<Progress> checkpoint = null) {
             dispatcher.VerifyAccess();
             ownerDispatcher = dispatcher;
+            exportToken = token;
             refreshCursor = refresh;
             progress = resume?.Copy() ?? (checkpoint == null ? null : new Progress());
             var elapsed = Stopwatch.StartNew();

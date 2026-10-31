@@ -31,14 +31,29 @@ namespace WordLens.Core {
 
     // Never resolves external relationships or falls back to a different drawing.
     public static class FlatOpcReader {
+        public static ImageSnapshot Read(string xml, Guid session, string instance, string drawingId, bool inline, bool metadataOnly = false) =>
+            new FlatOpcPackage(xml).Read(session, instance, drawingId, inline, metadataOnly);
+
+        public static DrawingMetadata[] ReadMetadataBatch(string xml, int inlineObjectCount, CancellationToken token = default(CancellationToken)) =>
+            FlatOpcPackage.ReadMetadataBatch(xml, inlineObjectCount, token);
+    }
+
+    // Owns a private, read-only XML tree. No COM objects or mutable XML escape this object.
+    public sealed class FlatOpcPackage {
+        private readonly XElement[] parts;
+        public FlatOpcPackage(string xml) {
+            parts = Parse(xml);
+        }
         private static readonly XNamespace P = "http://schemas.microsoft.com/office/2006/xmlPackage";
         private static readonly XNamespace Wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
         private static readonly XNamespace A = "http://schemas.openxmlformats.org/drawingml/2006/main";
         private static readonly XNamespace Pic = "http://schemas.openxmlformats.org/drawingml/2006/picture";
         private static readonly XNamespace R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
         private static readonly XNamespace Rel = "http://schemas.openxmlformats.org/package/2006/relationships";
-        public static ImageSnapshot Read(string xml, Guid session, string instance, string drawingId, bool inline, bool metadataOnly = false) {
-            var parts = Parse(xml);
+        public string[] DrawingIds(bool inline) => Main(parts).Descendants(Wp + (inline ? "inline" : "anchor"))
+            .Select(d => (string)d.Element(Wp + "docPr")?.Attribute("id")).ToArray();
+
+        public ImageSnapshot Read(Guid session, string instance, string drawingId, bool inline, bool metadataOnly = false) {
             var drawings = Main(parts).Descendants(Wp + (inline ? "inline" : "anchor"))
                 .Where(d => drawingId == null || (string)d.Element(Wp + "docPr")?.Attribute("id") == drawingId).ToArray();
             if (drawings.Length != 1) {

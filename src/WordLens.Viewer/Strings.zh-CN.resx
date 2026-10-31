@@ -92,4 +92,6 @@
   <data name="CopyFailed" xml:space="preserve"><value>无法复制图片，请重试。</value></data>
   <data name="Repository" xml:space="preserve"><value>GitHub 仓库</value></data>
   <data name="RepositoryOpenFailed" xml:space="preserve"><value>无法打开 GitHub 仓库，请重试。</value></data>
+  <data name="Locate" xml:space="preserve"><value>定位到原图 (L)</value></data>
+  <data name="LocateFailed" xml:space="preserve"><value>无法定位原图。</value></data>
 </root>

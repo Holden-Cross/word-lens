@@ -17,11 +17,18 @@ namespace WordLens.Tests {
             WordInterop.Application app = null;
             try {
                 app = new WordInterop.Application { Visible = true };
+                // A COM-created private Word can start with add-ins disconnected.
+                // Load the registered VSTO host; do not create an external controller.
+                var addIn = app.COMAddIns.Item("WordLens.AddIn");
+                if (!addIn.Connect) {
+                    addIn.Connect = true;
+                }
                 var document = app.Documents.Open(copy, ReadOnly: true, AddToRecentFiles: false);
                 var range = document.InlineShapes[1].Range;
                 range.Select();
                 document.ActiveWindow.ScrollIntoView(range, true);
-                Console.WriteLine("Independent read-only VSTO fixture ready; close its Word window to finish.");
+                ViewportWindowProcess(new IntPtr(document.ActiveWindow.Hwnd), out uint wordPid);
+                Console.WriteLine("Independent read-only VSTO fixture ready; Word PID=" + wordPid + " AddIn connected=" + addIn.Connect + "; close its Word window to finish.");
                 bool ended = false;
                 ((WordInterop.ApplicationEvents4_Event)app).Quit += () => ended = true;
                 while (!ended) {

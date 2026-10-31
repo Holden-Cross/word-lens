@@ -34,7 +34,7 @@ namespace WordLens.Tests {
             }
         }
         private static void IndexLoaderTests() {
-            var factory = typeof(ViewerWindow).GetMethod("CreateIndexLoaderAnimation",
+            var factory = typeof(ViewerWindow).GetMethod("CreateLoaderAnimation",
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
             var animation = (DoubleAnimationUsingKeyFrames)factory.Invoke(null, null);
             var clock = animation.CreateClock();
@@ -52,6 +52,10 @@ namespace WordLens.Tests {
                 window.UpdateLayout();
                 var loader = FindVisual<Image>(window, "IndexLoader");
                 var rotation = (RotateTransform)loader.RenderTransform;
+                var imageLoader = FindVisual<Image>(window, "ImageLoader");
+                var imageRotation = (RotateTransform)imageLoader.RenderTransform;
+                Check(imageLoader.Visibility == Visibility.Visible && imageRotation.HasAnimatedProperties,
+                    "Initial image loading starts the central loader");
                 Check(loader.Visibility == Visibility.Collapsed && !rotation.HasAnimatedProperties,
                     "Index loader starts hidden without an animation");
                 window.SetIndex(6, 182, false);
@@ -80,6 +84,10 @@ namespace WordLens.Tests {
                 window.CloseImmediately();
                 Check(loader.Visibility == Visibility.Collapsed && !rotation.HasAnimatedProperties,
                     "Closing stops and hides the loader");
+                Check(imageLoader.Visibility == Visibility.Collapsed && !imageRotation.HasAnimatedProperties,
+                    "Closing stops and hides the image loader");
+                window.SetLoading();
+                Check(!imageRotation.HasAnimatedProperties, "Late loading cannot restart a closed image loader");
                 window.SetIndex(0, 2, false);
                 Check(!rotation.HasAnimatedProperties, "Late index update cannot restart a closed loader");
             }

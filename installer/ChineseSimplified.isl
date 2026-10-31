@@ -67,8 +67,8 @@ OnlyOnThisPlatform=此程序只能在 %1 上运行。
 OnlyOnTheseArchitectures=此程序只能安装到为下列处理器架构设计的 Windows 版本中：%n%n%1
 WinVersionTooLowError=此程序需要 %1 版本 %2 或更高。
 WinVersionTooHighError=此程序不能安装于 %1 版本 %2 或更高。
-AdminPrivilegesRequired=在安装此程序时您必须以管理员身份登录。
-PowerUserPrivilegesRequired=在安装此程序时您必须以管理员身份或高级用户组身份登录。
+AdminPrivilegesRequired=在安装此程序时您必须以管理员权限运行。
+PowerUserPrivilegesRequired=在安装此程序时您必须以管理员权限或高级用户组身份运行。
 SetupAppRunningError=安装程序检测到 %1 当前正在运行。%n%n请先关闭正在运行的程序，然后点击“确定”继续，或点击“取消”退出。
 UninstallAppRunningError=卸载程序检测到 %1 当前正在运行。%n%n请先关闭正在运行的程序，然后点击“确定”继续，或点击“取消”退出。
 

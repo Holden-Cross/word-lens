@@ -16,6 +16,8 @@ namespace WordLens.Viewer {
         private bool firstImageShown, loadingStarted, closing, finalClose;
         private bool finalCloseNotified;
         private bool finalHandoffPending, finalHandoffComplete;
+        private CancellationTokenSource closeTargetLookup;
+        private readonly System.Diagnostics.Stopwatch exitClock = new System.Diagnostics.Stopwatch();
         internal Func<CancellationToken, Task<Rect?>> CloseTargetRequestedAsync {
             get; set;
         }
@@ -23,6 +25,17 @@ namespace WordLens.Viewer {
             get; set;
         }
         internal event Action<string> TransitionMeasured;
+        internal event Action FirstImageRendered;
+        private bool startupImageMeasured;
+        private void MeasureFirstImage(object sender, EventArgs e) {
+            CompositionTarget.Rendering -= MeasureFirstImage;
+            if (!IsClosing && bitmap != null && !imageLoading) {
+                FirstImageRendered?.Invoke();
+            }
+            else {
+                startupImageMeasured = false;
+            }
+        }
         private readonly System.Diagnostics.Stopwatch frameClock = new System.Diagnostics.Stopwatch();
         private readonly List<double> frameIntervals = new List<double>();
         private double lastFrame;
@@ -103,17 +116,23 @@ namespace WordLens.Viewer {
         }
         private bool AnimationsEnabled => AnimationOverride ?? SystemParameters.ClientAreaAnimation;
 
-        private static DoubleAnimationUsingKeyFrames EntranceAnimation(double from, double to) {
-            var animation = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(400), FillBehavior = FillBehavior.Stop };
+        private static DoubleAnimationUsingKeyFrames EntranceAnimation(double from, double to, double milliseconds = 400) {
+            var animation = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(milliseconds), FillBehavior = FillBehavior.Stop };
             animation.KeyFrames.Add(new LinearDoubleKeyFrame(from, KeyTime.FromTimeSpan(TimeSpan.Zero)));
-            animation.KeyFrames.Add(new SplineDoubleKeyFrame(to, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(400)),
+            animation.KeyFrames.Add(new SplineDoubleKeyFrame(to, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(milliseconds)),
                 new KeySpline(.25, .8, .25, 1)));
             return animation;
         }
-        private static void Animate(Animatable target, DependencyProperty property, double from, double to, Action done = null) {
-            var animation = EntranceAnimation(from, to);
+        private void Animate(Animatable target, DependencyProperty property, double from, double to, Action done = null, double milliseconds = 400) {
+            int version = transitionVersion;
+            var animation = EntranceAnimation(from, to, milliseconds);
             animation.FillBehavior = FillBehavior.HoldEnd;
             animation.Completed += (s, e) => {
+                // Detached clocks can still complete. Never let one overwrite a newer
+                // transition or remove the animation currently attached to this property.
+                if (version != transitionVersion || finalClose || closed) {
+                    return;
+                }
                 target.SetValue(property, to);
                 target.BeginAnimation(property, null);
                 done?.Invoke();
@@ -121,11 +140,15 @@ namespace WordLens.Viewer {
             target.SetValue(property, from);
             target.BeginAnimation(property, animation);
         }
-        private static void Fade(UIElement target, double to, Action done = null) {
+        private void Fade(UIElement target, double to, Action done = null, double milliseconds = 400, Func<bool> isCurrent = null) {
+            int version = transitionVersion;
             double from = target.Opacity;
-            var animation = EntranceAnimation(from, to);
+            var animation = EntranceAnimation(from, to, milliseconds);
             animation.FillBehavior = FillBehavior.HoldEnd;
             animation.Completed += (s, e) => {
+                if (version != transitionVersion || finalClose || closed || (isCurrent != null && !isCurrent())) {
+                    return;
+                }
                 target.Opacity = to;
                 target.BeginAnimation(OpacityProperty, null);
                 done?.Invoke();
@@ -171,14 +194,18 @@ namespace WordLens.Viewer {
             transitionCanvas.Children.Add(transitionPicture);
             picture.Visibility = Visibility.Hidden;
         }
-        private void MoveTransition(Point center, double scale, double angle, Action done) {
-            Animate(transitionScale, ScaleTransform.ScaleXProperty, transitionScale.ScaleX, scale);
-            Animate(transitionScale, ScaleTransform.ScaleYProperty, transitionScale.ScaleY, scale);
-            Animate(transitionRotation, RotateTransform.AngleProperty, transitionRotation.Angle, angle);
-            Animate(transitionCenter, TranslateTransform.XProperty, transitionCenter.X, center.X);
-            Animate(transitionCenter, TranslateTransform.YProperty, transitionCenter.Y, center.Y, done);
+        private void MoveTransition(Point center, double scale, double angle, Action done, double milliseconds = 400) {
+            Animate(transitionScale, ScaleTransform.ScaleXProperty, transitionScale.ScaleX, scale, milliseconds: milliseconds);
+            Animate(transitionScale, ScaleTransform.ScaleYProperty, transitionScale.ScaleY, scale, milliseconds: milliseconds);
+            Animate(transitionRotation, RotateTransform.AngleProperty, transitionRotation.Angle, angle, milliseconds: milliseconds);
+            Animate(transitionCenter, TranslateTransform.XProperty, transitionCenter.X, center.X, milliseconds: milliseconds);
+            Animate(transitionCenter, TranslateTransform.YProperty, transitionCenter.Y, center.Y, done, milliseconds);
         }
         private void StartPictureEntrance() {
+            if (!startupImageMeasured) {
+                startupImageMeasured = true;
+                CompositionTarget.Rendering += MeasureFirstImage;
+            }
             bool first = !firstImageShown;
             firstImageShown = true;
             if (!AnimationsEnabled) {
@@ -241,11 +268,20 @@ namespace WordLens.Viewer {
                 return;
             }
             closing = true;
+            buttons["Locate"].IsEnabled = false;
             SetIndexLoading(false);
             ChangePresentation(false);
             EndDrag();
             picture.LayoutUpdated -= PictureLayoutReady;
             ++transitionVersion; // Invalidates entrance completion without jumping to its final frame.
+            if (transitionPicture != null) {
+                // Stop the entrance before target lookup can yield or pump messages.
+                // Invalidating its completion alone leaves the animation clocks running.
+                FreezeTransition();
+                double opacity = transitionPicture.Opacity;
+                transitionPicture.BeginAnimation(OpacityProperty, null);
+                transitionPicture.Opacity = opacity;
+            }
             EndMeasurement();
             int lookupVersion = transitionVersion;
             ClosingStarted?.Invoke();
@@ -257,18 +293,20 @@ namespace WordLens.Viewer {
                 return;
             }
             Rect? target = null;
-            if (bitmap != null && AnimationsEnabled) {
+            Task<Rect?> pendingTarget = null;
+            CancellationToken lookupToken = default(CancellationToken);
+            var lookupClock = System.Diagnostics.Stopwatch.StartNew();
+            if (bitmap != null && AnimationsEnabled && !locateClose) {
                 try {
                     if (CloseTargetRequestedAsync != null) {
-                        using (var lookup = new CancellationTokenSource()) {
-                            var request = CloseTargetRequestedAsync(lookup.Token);
-                            if (await Task.WhenAny(request, Task.Delay(80)) == request) {
-                                target = await request;
-                            }
-                            else {
-                                ObserveLateTarget(request);
-                            }
-                            lookup.Cancel();
+                        closeTargetLookup = new CancellationTokenSource();
+                        lookupToken = closeTargetLookup.Token;
+                        var request = CloseTargetRequestedAsync(lookupToken);
+                        if (await Task.WhenAny(request, Task.Delay(80)) == request) {
+                            target = await request;
+                        }
+                        else {
+                            pendingTarget = request;
                         }
                     }
                     else {
@@ -278,9 +316,14 @@ namespace WordLens.Viewer {
                 catch (Exception) { target = null; } // Position lookup must never prevent closing.
             }
             if (closed || finalClose || lookupVersion != transitionVersion) {
+                CancelCloseTargetLookup();
+                if (pendingTarget != null) {
+                    ObserveAbandonedTarget(pendingTarget);
+                }
                 return;
             }
             StartMeasurement("Exit");
+            exitClock.Restart();
             if (bitmap != null && transitionPicture == null) {
                 CreateTransition(NormalCenter, state.Scale, state.Rotation, picture.Opacity);
             }
@@ -290,7 +333,14 @@ namespace WordLens.Viewer {
             Fade(messages, 0);
             Fade(mask, 0);
             int version = transitionVersion;
-            Action complete = () => { if (version == transitionVersion && closing && !closed) { CloseImmediately(); } };
+            Action complete = () => {
+                if (version == transitionVersion && closing && !closed) {
+                    if (closeTargetLookup != null) {
+                        TransitionMeasured?.Invoke("CloseTarget=FadeDeadline");
+                    }
+                    CloseImmediately();
+                }
+            };
             if (transitionPicture != null) {
                 if (TryTarget(target, out Point center, out double scale)) {
                     MoveTransition(center, scale, 0, complete);
@@ -298,11 +348,20 @@ namespace WordLens.Viewer {
                 }
                 else {
                     FreezeTransition();
-                    Fade(transitionPicture, 0, complete);
+                    Fade(transitionPicture, 0, complete, isCurrent: () => version == transitionVersion && !finalClose && !closed);
                 }
             }
             else {
                 Fade(transitionCanvas, 0, complete);
+            }
+            if (pendingTarget != null) {
+                TransitionMeasured?.Invoke("CloseTarget=PendingAfter80Ms");
+                ObserveLateTarget(pendingTarget, version, lookupClock, lookupToken);
+            }
+            else {
+                CancelCloseTargetLookup();
+                TransitionMeasured?.Invoke("CloseTarget=" + (TryTarget(target, out _, out _) ? "Return" : "FadeUnavailable") +
+                    " LookupMs=" + lookupClock.ElapsedMilliseconds);
             }
         }
         protected override void OnClosing(CancelEventArgs e) {
@@ -330,20 +389,74 @@ namespace WordLens.Viewer {
                 }
             }
         }
-        private static async void ObserveLateTarget(Task<Rect?> request) {
+        private void CancelCloseTargetLookup() {
+            var lookup = closeTargetLookup;
+            closeTargetLookup = null;
+            if (lookup != null) {
+                lookup.Cancel();
+                lookup.Dispose();
+            }
+        }
+        private static async void ObserveAbandonedTarget(Task<Rect?> request) {
             try {
-                await request;
+                await request.ConfigureAwait(false);
             }
             catch (Exception) { }
         }
+        private async void ObserveLateTarget(Task<Rect?> request, int version, System.Diagnostics.Stopwatch lookupClock, CancellationToken token) {
+            try {
+                // A provider may ignore cancellation. Stop retaining the window at the exit
+                // deadline while still observing any eventual failure from that provider.
+                var canceled = NewPresentationSignal();
+                using (token.Register(() => canceled.TrySetResult(true))) {
+                    if (await Task.WhenAny(request, canceled.Task) != request || token.IsCancellationRequested) {
+                        ObserveAbandonedTarget(request);
+                        return;
+                    }
+                }
+                var target = await request;
+                double remaining = 400 - exitClock.Elapsed.TotalMilliseconds;
+                if (closed || finalClose || version != transitionVersion || transitionPicture == null || remaining <= 0) {
+                    return;
+                }
+                if (!TryTarget(target, out Point center, out double scale)) {
+                    TransitionMeasured?.Invoke("CloseTarget=FadeUnavailable LookupMs=" + lookupClock.ElapsedMilliseconds);
+                    return;
+                }
+                // Replace the fade from its current frame, preserving the original exit deadline.
+                int returnVersion = ++transitionVersion;
+                FreezeTransition();
+                double opacity = transitionPicture.Opacity;
+                transitionPicture.BeginAnimation(OpacityProperty, null);
+                transitionPicture.Opacity = opacity;
+                Fade(transitionPicture, 0, milliseconds: remaining,
+                    isCurrent: () => returnVersion == transitionVersion && !finalClose && !closed);
+                MoveTransition(center, scale, 0, () => {
+                    if (returnVersion == transitionVersion && !finalClose && !closed) {
+                        CloseImmediately();
+                    }
+                }, remaining);
+                TransitionMeasured?.Invoke("CloseTarget=LateReturn LookupMs=" + lookupClock.ElapsedMilliseconds);
+            }
+            catch (Exception) {
+                if (!closed && !finalClose && version == transitionVersion) {
+                    TransitionMeasured?.Invoke("CloseTarget=FadeLookupFailed LookupMs=" + lookupClock.ElapsedMilliseconds);
+                }
+            }
+            finally { CancelCloseTargetLookup(); }
+        }
         private async void CompleteHandoffAsync() {
             finalHandoffPending = true;
+            var handoff = BeforeFinalCloseAsync;
             // Even an already-completed acknowledgement must not reenter Window.Close
             // while its original OnClosing call is still on the stack.
             await System.Windows.Threading.Dispatcher.Yield();
+            if (closed) {
+                return;
+            }
             // Leave the HWND alive until its owner is enabled; never block this dispatcher.
             try {
-                await BeforeFinalCloseAsync();
+                await handoff();
             }
             catch (OperationCanceledException) { }
             finally {
@@ -374,6 +487,7 @@ namespace WordLens.Viewer {
                 ResetPictureEntrance();
                 return;
             }
+            CancelCloseTargetLookup();
             if (transitionPicture == null) {
                 return;
             }
@@ -385,8 +499,10 @@ namespace WordLens.Viewer {
             if (closed) {
                 return;
             }
+            CancelCloseTargetLookup();
             if (!closing) {
                 closing = true;
+                buttons["Locate"].IsEnabled = false;
                 SetIndexLoading(false);
                 ChangePresentation(false);
                 ClosingStarted?.Invoke();

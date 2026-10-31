@@ -31,7 +31,9 @@ namespace WordLens.Tests {
             var previous = SynchronizationContext.Current;
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
             try {
-                foreach (string mode in new[] { "growth", "offscreen", "table", "floating", "partial", "deleted", "navigate" }) {
+                foreach (string mode in new[] { "growth", "offscreen", "table", "floating", "partial", "deleted", "navigate", "locate", "locate-table", "locate-floating", "locate-deleted" }) {
+                    bool locate = mode.StartsWith("locate", StringComparison.Ordinal);
+                    bool locateDeleted = mode == "locate-deleted";
                     Console.WriteLine("Viewport scenario: " + mode);
                     var doc = app.Documents.Add();
                     ViewportWindowProcess(new IntPtr(doc.ActiveWindow.Hwnd), out uint wordProcessId);
@@ -48,16 +50,16 @@ namespace WordLens.Tests {
                     WordInterop.Range original = null;
                     try {
                         var range = doc.Range(0, 0);
-                        if (mode == "floating") {
+                        if (mode == "floating" || mode == "locate-floating") {
                             doc.Content.Text = new string('\r', 50) + "Anchor\r";
                             range = doc.Range(doc.Content.End - 1, doc.Content.End - 1);
                         }
-                        if (mode == "table") {
+                        if (mode == "table" || mode == "locate-table") {
                             range = doc.Tables.Add(range, 1, 1).Cell(1, 1).Range;
                         }
-                        var picture = mode == "floating" ? null : doc.InlineShapes.AddPicture(imagePath, false, true, range);
+                        var picture = (mode == "floating" || mode == "locate-floating") ? null : doc.InlineShapes.AddPicture(imagePath, false, true, range);
                         WordInterop.Shape floating = null;
-                        if (mode == "floating") {
+                        if (mode == "floating" || mode == "locate-floating") {
                             floating = doc.Shapes.AddPicture(imagePath, false, true, Left: 180, Top: 10, Anchor: range);
                             floating.WrapFormat.Type = WordInterop.WdWrapType.wdWrapFront;
                             floating.Rotation = 15;
@@ -78,8 +80,10 @@ namespace WordLens.Tests {
                         window.View.Type = WordInterop.WdViewType.wdPrintView;
                         window.View.Zoom.Percentage = 100;
                         doc.Repaginate();
-                        original.Select();
-                        window.ScrollIntoView(floating != null ? (object)floating : original, true);
+                        var openingRange = locate ? last.Range : original;
+                        bool openingInline = locate || floating == null;
+                        openingRange.Select();
+                        window.ScrollIntoView(locate ? (object)openingRange : floating != null ? (object)floating : original, true);
                         PumpViewer(200);
                         using (var controller = new WordController(app)) {
                             Guid session = Guid.NewGuid();
@@ -90,22 +94,24 @@ namespace WordLens.Tests {
                             SetControllerField(controller, "pending", true);
                             SetControllerField(controller, "horizontal", window.HorizontalPercentScrolled);
                             SetControllerField(controller, "selection", app.Selection.Range.Duplicate);
-                            SetControllerField(controller, "initialRange", original.Duplicate);
-                            SetControllerField(controller, "initialInline", floating == null);
-                            string id = floating?.ID.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                            SetControllerField(controller, "initialRange", openingRange.Duplicate);
+                            SetControllerField(controller, "initialInline", openingInline);
+                            string id = locate ? null : floating?.ID.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                            var captured = PictureSource.Capture(openingRange, openingInline, id);
+                            id = captured.DrawingId;
                             SetControllerField(controller, "initialDrawingId", id);
-                            var snapshot = PictureSource.Capture(original, floating == null, id).Read(session, "initial", floating == null);
+                            var snapshot = captured.Read(session, "initial", openingInline);
                             typeof(WordController).GetMethod("Open", BindingFlags.Instance | BindingFlags.NonPublic)
                                 .Invoke(controller, new object[] { session, snapshot, null });
                             WaitUntil(() => ControllerField<ImageSnapshot>(controller, "currentSnapshot") != null);
                             var viewer = ControllerField<ViewerSession>(controller, "viewer");
                             try {
-                                if (mode == "navigate") {
+                                if (mode == "navigate" || locate) {
                                     WaitUntil(() => ControllerField<bool>(controller, "indexReady"));
                                     typeof(WordController).GetMethod("Navigate", BindingFlags.Instance | BindingFlags.NonPublic)
-                                        .Invoke(controller, new object[] { 1 });
-                                    WaitUntil(() => ControllerField<ImageSnapshot>(controller, "currentSnapshot") != null);
-                                    Check(ControllerField<int>(controller, "currentIndex") == 1, "Viewport fixture navigates to another image");
+                                        .Invoke(controller, new object[] { locate ? -1 : 1 });
+                                    WaitUntil(() => ControllerField<PictureIndexEntry>(controller, "shownPicture") != null);
+                                    Check(ControllerField<int>(controller, "currentIndex") == (locate ? 0 : 1), "Viewport fixture navigates to another image");
                                 }
                                 object target = floating != null ? (object)floating : original;
                                 int percent = window.VerticalPercentScrolled;
@@ -131,10 +137,10 @@ namespace WordLens.Tests {
                                     Check(SourceViewport.IsVisible(window, original), "Partial image counts as visible");
                                     Check(!PicturePosition.TryGet(window, original, true, null).HasValue, "Partial image is ineligible for animation");
                                 }
-                                if (mode == "deleted") {
+                                if (mode == "deleted" || locateDeleted) {
                                     picture.Delete();
                                 }
-                                bool visible = mode != "deleted" && SourceViewport.IsVisible(window, target);
+                                bool visible = mode != "deleted" && !locateDeleted && SourceViewport.IsVisible(window, target);
                                 int top = 0;
                                 if (visible) {
                                     window.GetPoint(out int x, out top, out int w, out int h, target);
@@ -142,10 +148,40 @@ namespace WordLens.Tests {
                                 int selectionStart = app.Selection.Start, selectionEnd = app.Selection.End;
                                 string content = DocumentContent(doc.WordOpenXML);
                                 bool saved = doc.Saved;
+                                if (locate) {
+                                    SessionDo(viewer, w => {
+                                        w.AnimationOverride = true;
+                                        var button = FindVisual<System.Windows.Controls.Button>(w, "LocateButton");
+                                        button.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                                        button.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                                    });
+                                    if (locateDeleted) {
+                                        WaitUntil(() => viewer.Stopped.IsCompleted && ControllerField<ViewerSession>(controller, "viewer") == null);
+                                        Check(TransitionWindowEnabled(new IntPtr(window.Hwnd)), "Invalid locate closes safely and reenables Word");
+                                    }
+                                    else {
+                                        WaitUntil(() => viewer.Stopped.IsCompleted && ControllerField<ViewerSession>(controller, "viewer") == null);
+                                        WaitUntil(() => ControllerField<System.Threading.Tasks.Task>(controller, "locateCompletion").IsCompleted);
+                                        CheckLocateCompleted(ControllerField<LocateResult>(controller, "lastLocateResult"), mode);
+                                        Check(SourceViewport.IsVisible(window, target), "Locate brings current picture into view: " + mode);
+                                        window.GetPoint(out int locateX, out int locateY, out int locateWidth, out int locateHeight, target);
+                                        var locateViewport = SourceViewport.Viewport(window).Value;
+                                        Check(Math.Abs(locateY + locateHeight / 2.0 - locateViewport.Top - locateViewport.Height / 2) <= 30,
+                                            "Toolbar locate centers current picture in Word: " + mode);
+                                        Check(floating != null ? app.Selection.Type == WordInterop.WdSelectionType.wdSelectionShape && app.Selection.ShapeRange[1].ID == floating.ID :
+                                            app.Selection.Start == original.Start && app.Selection.End == original.End,
+                                            "Locate selects the current instance after index cleanup: " + mode);
+                                        Check(doc.Saved == saved && DocumentContent(doc.WordOpenXML) == content &&
+                                            ControllerField<LocateAnchor>(controller, "shownLocateAnchor") == null,
+                                            "Locate preserves document and releases target anchor: " + mode);
+                                        Check(TransitionWindowEnabled(new IntPtr(window.Hwnd)), "Locate reenables Word: " + mode);
+                                        continue;
+                                    }
+                                }
                                 SessionClose(viewer);
                                 Check(ControllerField<ViewerSession>(controller, "viewer") == null && TransitionWindowEnabled(new IntPtr(window.Hwnd)),
                                     "Viewport close cleans session and enables Word: " + mode);
-                                if (mode != "deleted") {
+                                if (mode != "deleted" && !locateDeleted) {
                                     Check(SourceViewport.IsVisible(window, target), "Close returns to original image: " + mode);
                                     if (visible) {
                                         window.GetPoint(out int x, out int afterTop, out int w, out int h, target);
@@ -168,11 +204,24 @@ namespace WordLens.Tests {
                         doc.Close(WordInterop.WdSaveOptions.wdDoNotSaveChanges);
                     }
                 }
+                LocateScrollTests(app, imagePath);
             }
             finally { SynchronizationContext.SetSynchronizationContext(previous); }
         }
 
         [DllImport("user32.dll", EntryPoint = "GetWindowThreadProcessId")]
         private static extern uint ViewportWindowProcess(IntPtr window, out uint processId);
+
+        private static void CheckLocateCompleted(LocateResult result, string mode) {
+            if (result == null) {
+                throw new Exception("Locate result missing: " + mode);
+            }
+            if (result.Outcome != "Completed") {
+                bool interrupted = result.CancelReason == LocateCancelReason.UserInput || result.CancelReason == LocateCancelReason.WindowChanged;
+                throw new Exception("Locate did not complete: " + mode + " Outcome=" + result.Outcome + " CancelReason=" + result.CancelReason +
+                    (interrupted ? ". Do not interact with the computer during Word desktop tests (switching windows, clicking, scrolling, or typing)." : ""));
+            }
+            Check(result.CancelReason == LocateCancelReason.None, "Locate completed without interruption: " + mode);
+        }
     }
 }

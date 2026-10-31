@@ -92,4 +92,6 @@
   <data name="CopyFailed" xml:space="preserve"><value>Unable to copy the image. Try again.</value></data>
   <data name="Repository" xml:space="preserve"><value>GitHub repository</value></data>
   <data name="RepositoryOpenFailed" xml:space="preserve"><value>Unable to open the GitHub repository. Please try again.</value></data>
+  <data name="Locate" xml:space="preserve"><value>Locate image in document (L)</value></data>
+  <data name="LocateFailed" xml:space="preserve"><value>Unable to locate the original image.</value></data>
 </root>

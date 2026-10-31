@@ -7,7 +7,7 @@ using WordLens.Viewer;
 
 namespace WordLens.Tests {
     internal static partial class Program {
-        private static readonly string[] iconNames = { "refresh", "x", "language", "brand-github", "chevron-left", "chevron-right", "minus", "plus", "arrows-maximize", "zoom-reset", "rotate", "rotate-clockwise", "download", "copy", "loader" };
+        private static readonly string[] iconNames = { "refresh", "x", "language", "brand-github", "chevron-left", "chevron-right", "minus", "plus", "arrows-maximize", "zoom-reset", "rotate", "rotate-clockwise", "download", "copy", "loader", "focus-2" };
 
         private static void SvgIconTests(string previewPath = null) {
             var sheet = new DrawingVisual();

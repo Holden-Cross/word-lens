@@ -19,6 +19,8 @@ namespace WordLens.Word {
             return null;
         }
 
+        // The caller samples x/y and keeps this synchronous lookup in the source
+        // HWND's DPI context, so Word's measured bounds use the same screen units.
         internal static PictureHit Resolve(WordInterop.Window window, WordInterop.Selection selected, object hit, int x, int y) {
             DiagnosticLog.Write("Hit shape=" + (hit is WordInterop.Shape) + " range=" + (hit is WordInterop.Range) + " inline=" + (hit is WordInterop.InlineShape));
             DiagnosticLog.Write("Selection type=" + (int)selected.Type + " start=" + selected.Start + " end=" + selected.End + " inline=" + selected.InlineShapes.Count);

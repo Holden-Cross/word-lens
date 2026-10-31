@@ -117,9 +117,10 @@ try {
     if (!$Preview) {
       foreach ($entryMode in @('control-panel', 'direct')) {
         foreach ($record in @('true', 'false', 'missing')) {
-            if ($record -eq 'missing') { Remove-Item -LiteralPath $configPath -ErrorAction SilentlyContinue }
-            else { Set-Content -LiteralPath $configPath -Value "[Installation]`nvsto_runtime_installed_by_wordlens=$record" }
             foreach ($case in @('default', 'keep-data', 'keep-runtime', 'keep-both', 'cancel', 'failure', 'exception')) {
+                # Production uninstall resets runtime ownership; restore the fixture for each case.
+                if ($record -eq 'missing') { Remove-Item -LiteralPath $configPath -ErrorAction SilentlyContinue }
+                else { Set-Content -LiteralPath $configPath -Value "[Installation]`nvsto_runtime_installed_by_wordlens=$record" }
                 Invoke-TestProcess $setup @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LANG=$Language")
                 foreach ($name in @('actions.txt', 'messages.txt', 'checks.txt')) {
                     Remove-Item -LiteralPath (Join-Path $testDirectory $name) -ErrorAction SilentlyContinue

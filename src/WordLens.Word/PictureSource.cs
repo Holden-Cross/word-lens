@@ -1,9 +1,6 @@
 using System;
-using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Xml;
-using System.Xml.Linq;
 using WordLens.Core;
 using WordInterop = Microsoft.Office.Interop.Word;
 
@@ -14,39 +11,37 @@ namespace WordLens.Word {
     // Expand only for serialization; retain the original tracking range and map by
     // its ordinal among ALL inline objects, never by resource or a temporary Shape ID.
     internal sealed class PictureSource {
-        public string Xml {
-            get; private set;
+        private static long exportCount;
+        internal static long ExportCount => System.Threading.Interlocked.Read(ref exportCount);
+        private static string Export(WordInterop.Range range) {
+            System.Threading.Interlocked.Increment(ref exportCount);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            string xml = range.WordOpenXML;
+            DiagnosticLog.Write("SourceExportMs=" + clock.ElapsedMilliseconds);
+            return xml;
         }
         public string DrawingId {
             get; private set;
         }
-        private static readonly XNamespace P = "http://schemas.microsoft.com/office/2006/xmlPackage";
-        private static readonly XNamespace Wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+        private FlatOpcPackage package;
+        internal static string[] Ids(string xml, bool inline) => new FlatOpcPackage(xml).DrawingIds(inline);
 
-        internal static string[] Ids(string xml, bool inline) {
-            if (xml == null) {
-                throw new ImageReadException("InvalidPackage");
-            }
-
-            var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };
-            using (var reader = XmlReader.Create(new StringReader(xml), settings)) {
-                var main = XDocument.Load(reader).Root?.Elements(P + "part")
-                    .SingleOrDefault(p => (string)p.Attribute(P + "name") == "/word/document.xml");
-                if (main == null) {
-                    throw new ImageReadException("InvalidPackage");
-                }
-
-                return main.Descendants(Wp + (inline ? "inline" : "anchor"))
-                    .Select(d => (string)d.Element(Wp + "docPr")?.Attribute("id")).ToArray();
-            }
+        private static FlatOpcPackage Parse(string xml) {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var package = new FlatOpcPackage(xml);
+            DiagnosticLog.Write("SourceParseMs=" + clock.ElapsedMilliseconds);
+            return package;
         }
 
-        public static PictureSource Capture(WordInterop.Range range, bool inline, string expectedId = null) =>
-            CaptureWithReader(range, inline, expectedId, null);
+        public static PictureSource Capture(WordInterop.Range range, bool inline, string expectedId = null, System.Threading.CancellationToken token = default) =>
+            CaptureWithReader(range, inline, expectedId, null, token);
 
-        internal static PictureSource CaptureWithReader(WordInterop.Range range, bool inline, string expectedId, RangeXmlReader readXml) {
-            string xml = readXml == null ? range.WordOpenXML : readXml(range);
-            var ids = Ids(xml, inline);
+        internal static PictureSource CaptureWithReader(WordInterop.Range range, bool inline, string expectedId, RangeXmlReader readXml, System.Threading.CancellationToken token = default) {
+            token.ThrowIfCancellationRequested();
+            string xml = readXml == null ? Export(range) : readXml(range);
+            token.ThrowIfCancellationRequested();
+            var package = Parse(xml);
+            var ids = package.DrawingIds(inline);
             if (!inline) {
                 ids = ids.Where(id => expectedId == null || id == expectedId).ToArray();
             }
@@ -60,8 +55,11 @@ namespace WordLens.Word {
                 WordInterop.InlineShapes paragraphShapes = null;
                 try {
                     paragraph.Expand(WordInterop.WdUnits.wdParagraph);
-                    xml = readXml == null ? paragraph.WordOpenXML : readXml(paragraph);
-                    ids = Ids(xml, true);
+                    token.ThrowIfCancellationRequested();
+                    xml = readXml == null ? Export(paragraph) : readXml(paragraph);
+                    token.ThrowIfCancellationRequested();
+                    package = Parse(xml);
+                    ids = package.DrawingIds(true);
                     paragraphShapes = paragraph.InlineShapes;
                     int count = paragraphShapes.Count, ordinal = -1;
                     if (ids.Length != count || ids.Any(string.IsNullOrEmpty) || ids.Distinct().Count() != ids.Length) {
@@ -117,10 +115,10 @@ namespace WordLens.Word {
                 throw new ImageReadException("InstanceInvalid");
             }
 
-            return new PictureSource { Xml = xml, DrawingId = ids[0] };
+            return new PictureSource { DrawingId = ids[0], package = package };
         }
 
         public ImageSnapshot Read(Guid session, string instance, bool inline, bool metadataOnly = false) =>
-            FlatOpcReader.Read(Xml, session, instance, DrawingId, inline, metadataOnly);
+            package.Read(session, instance, DrawingId, inline, metadataOnly);
     }
 }

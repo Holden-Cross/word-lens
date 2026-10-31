@@ -16,7 +16,7 @@ using WordInterop = Microsoft.Office.Interop.Word;
 
 namespace WordLens.Tests {
     internal static partial class Program {
-        private static void StartupIndexProbe() {
+        private static void StartupIndexProbe(bool openingOnly = false) {
             string directory = Path.Combine(Path.GetTempPath(), "WordLensStartup-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
             WordInterop.Application app = null;
@@ -38,7 +38,7 @@ namespace WordLens.Tests {
                 }
                 app = new WordInterop.Application { Visible = true };
                 doc = app.Documents.Add();
-                for (int i = 0; i < 128; i++) {
+                for (int i = 0; i < (openingOnly ? 1 : 128); i++) {
                     var tail = doc.Range(doc.Content.End - 1, doc.Content.End - 1);
                     tail.InsertBefore("\r");
                     doc.InlineShapes.AddPicture(imagePath, false, true, doc.Range(doc.Content.End - 1, doc.Content.End - 1));
@@ -51,10 +51,24 @@ namespace WordLens.Tests {
                 doc.SaveAs2(Path.Combine(directory, "startup128.docx"), WordInterop.WdSaveFormat.wdFormatXMLDocument);
                 PumpViewer(300);
                 Console.WriteLine("Startup fixture generated: Pictures=" + doc.InlineShapes.Count);
-                foreach (bool gated in new[] { false, true }) {
-                    MeasureStartupIndex(app, doc, gated);
+                if (!openingOnly) {
+                    foreach (bool gated in new[] { false, true }) {
+                        MeasureStartupIndex(app, doc, gated);
+                    }
                 }
                 using (var controller = new WordController(app)) {
+                    var runtime = ControllerField<ViewerRuntime>(controller, "viewerRuntime");
+                    WaitUntil(() => runtime.Ready.IsCompleted);
+                    Check(!runtime.IsStopping, "Controller prewarms runtime before first preview");
+                    CheckParallelStartup(controller, doc);
+                    if (openingOnly) {
+                        runtime.Ready.GetAwaiter().GetResult().BeginInvoke(new Action(() => throw new InvalidOperationException("Injected idle runtime failure")));
+                        WaitUntil(() => runtime.Stopped.IsCompleted);
+                        CheckParallelStartup(controller, doc);
+                        Check(!ReferenceEquals(runtime, ControllerField<ViewerRuntime>(controller, "viewerRuntime")),
+                            "Controller replaces failed runtime on next preview");
+                        return;
+                    }
                     foreach (string mode in new[] { "close", "build", "cache", "disabled", "error", "retry" }) {
                         CheckStartupSession(controller, doc, mode);
                     }
@@ -69,6 +83,68 @@ namespace WordLens.Tests {
                 }
                 SynchronizationContext.SetSynchronizationContext(previous);
                 Directory.Delete(directory, true);
+            }
+        }
+
+        private static void CheckParallelStartup(WordController controller, WordInterop.Document doc) {
+            foreach (bool closeEarly in new[] { false, true }) {
+                using (var decodeStarted = new ManualResetEventSlim())
+                using (var releaseDecode = new ManualResetEventSlim()) {
+                    bool overlapped = false;
+                    controller.ImageDecoder = (snapshot, token) => {
+                        decodeStarted.Set();
+                        releaseDecode.Wait(token);
+                        return ImagePipeline.Decode(snapshot, token);
+                    };
+                    controller.WindowFactory = () => {
+                        // Holding window construction must not prevent the decoder from starting.
+                        overlapped = decodeStarted.Wait(3000);
+                        return new ViewerWindow(IntPtr.Zero, CultureInfo.GetCultureInfo("en"), null);
+                    };
+                    ViewerSession viewer = null;
+                    try {
+                        var range = doc.InlineShapes[1].Range;
+                        Guid session = Guid.NewGuid();
+                        SetControllerField(controller, "source", doc.ActiveWindow);
+                        SetControllerField(controller, "document", doc);
+                        SetControllerField(controller, "hwnd", new IntPtr(doc.ActiveWindow.Hwnd));
+                        SetControllerField(controller, "session", session);
+                        SetControllerField(controller, "pending", true);
+                        SetControllerField(controller, "initialRange", range.Duplicate);
+                        SetControllerField(controller, "initialInline", true);
+                        var source = PictureSource.Capture(range, true);
+                        typeof(WordController).GetMethod("OpenCore", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(controller,
+                            new object[] { session, null, null, source, Stopwatch.StartNew() });
+                        viewer = ControllerField<ViewerSession>(controller, "viewer");
+                        WaitUntil(() => viewer.Ready.IsCompleted);
+                        viewer.Ready.GetAwaiter().GetResult();
+                        Check(overlapped, "First decode starts before window construction completes");
+                        Check(SessionRead(viewer, w => w.IsVisible && TransitionField<bool>(w, "imageLoading")),
+                            "Preview is visible and responsive while first decode is blocked");
+                        Check(ControllerField<PictureIndexBuilder>(controller, "indexBuilder") == null &&
+                            ControllerField<ImageSnapshot>(controller, "currentSnapshot") == null,
+                            "Blocked first image starts no index or image publication");
+                        if (closeEarly) {
+                            SessionClose(viewer);
+                            WaitUntil(() => ControllerField<ViewerSession>(controller, "viewer") == null);
+                            Check(ControllerField<ImageSnapshot>(controller, "currentSnapshot") == null &&
+                                TransitionWindowEnabled(new IntPtr(doc.ActiveWindow.Hwnd)),
+                                "Closing during first decode cancels publication and releases source");
+                        }
+                        else {
+                            releaseDecode.Set();
+                            WaitUntil(() => ControllerField<ImageSnapshot>(controller, "currentSnapshot") != null);
+                            Check(SessionRead(viewer, w => !TransitionField<bool>(w, "imageLoading")),
+                                "Prepared first image reaches the existing loading window");
+                        }
+                    }
+                    finally {
+                        releaseDecode.Set();
+                        SessionClose(viewer);
+                        controller.ImageDecoder = ImagePipeline.Decode;
+                        controller.WindowFactory = null;
+                    }
+                }
             }
         }
 

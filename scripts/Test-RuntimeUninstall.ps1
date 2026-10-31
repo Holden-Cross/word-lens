@@ -29,7 +29,7 @@ try {
         } finally { $process.Dispose() }
         $report = Get-Content -LiteralPath (Join-Path $testTemp 'results.txt') -Raw
         Write-Output $report.TrimEnd()
-        if ($report.Contains('FAIL ') -or !$report.Contains('22 runtime removal checks passed.')) {
+        if ($report.Contains('FAIL ') -or !$report.Contains('31 runtime checks passed.')) {
             throw 'Runtime uninstall tests failed.'
         }
     }

@@ -49,7 +49,7 @@ internal static class ConfigurationTests
         Directory.CreateDirectory(directory);
         var configuration = new AppConfiguration(Path.Combine(directory, "config.ini"));
         Check(configuration.Language == "auto" && !File.Exists(configuration.FilePath), "read missing configuration without creating it");
-        configuration.InitializeInstallation();
+        configuration.EnsureDefaults();
         Check(configuration.Language == "auto" && !configuration.VstoRuntimeInstalledByWordLens, "first installation creates default fields");
         byte[] bytes = File.ReadAllBytes(configuration.FilePath);
         Check(bytes.Length > 2 && bytes[0] == 255 && bytes[1] == 254, "new INI uses Unicode BOM");
@@ -62,14 +62,10 @@ internal static class ConfigurationTests
         configuration.SetLanguage("en");
         Check(configuration.VstoRuntimeInstalledByWordLens && File.ReadAllText(configuration.FilePath).Contains("value=保留"),
             "language update preserves runtime flag and unknown Unicode fields");
-        configuration.InitializeInstallation();
-        Check(!configuration.VstoRuntimeInstalledByWordLens && configuration.Language == "en" &&
+        configuration.EnsureDefaults();
+        Check(configuration.VstoRuntimeInstalledByWordLens && configuration.Language == "en" &&
             File.ReadAllText(configuration.FilePath).Contains("value=保留"),
-            "new installation resets runtime flag while preserving language and unknown fields");
-        configuration.RecordVstoRuntimeInstallation();
-        Check(configuration.VstoRuntimeInstalledByWordLens, "runtime installed during current installation sets flag to true");
-        configuration.InitializeInstallation();
-        Check(!configuration.VstoRuntimeInstalledByWordLens, "installation without runtime installation leaves flag false");
+            "upgrade preserves runtime ownership, language and unknown fields");
         var partial = new AppConfiguration(Path.Combine(directory, "partial.ini"));
         File.WriteAllText(partial.FilePath, "[General]\r\nlanguage=invalid\r\n[Future]\r\nvalue=kept\r\n", Encoding.Unicode);
         partial.EnsureDefaults();

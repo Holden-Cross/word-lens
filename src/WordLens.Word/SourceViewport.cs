@@ -8,48 +8,84 @@ using WordInterop = Microsoft.Office.Interop.Word;
 namespace WordLens.Word {
     // Content anchors survive background pagination; scroll percentages do not.
     internal static class SourceViewport {
-        internal static bool RestorePicture(WordInterop.Window window, WordInterop.Range range, bool inline, string drawingId) {
-            object target = null;
-            WordInterop.InlineShapes inlines = null;
+        internal static object ResolvePicture(WordInterop.Range range, bool inline, string drawingId) {
+            if (range == null || range.StoryType != WordInterop.WdStoryType.wdMainTextStory) {
+                return null;
+            }
+            if (inline) {
+                WordInterop.InlineShapes pictures = null;
+                try {
+                    pictures = range.InlineShapes;
+                    if (range.End - range.Start != 1 || pictures.Count != 1) {
+                        return null;
+                    }
+                    var picture = pictures[1];
+                    if (PictureHitResolver.IsPicture(picture)) {
+                        return picture;
+                    }
+                    Release(picture);
+                    return null;
+                }
+                finally { Release(pictures); }
+            }
             WordInterop.ShapeRange shapes = null;
             try {
-                if (range == null || range.StoryType != WordInterop.WdStoryType.wdMainTextStory) {
+                shapes = range.ShapeRange;
+                for (int i = 1; i <= shapes.Count; i++) {
+                    var shape = shapes[i];
+                    if (shape.ID.ToString(CultureInfo.InvariantCulture) == drawingId) {
+                        return shape;
+                    }
+                    Release(shape);
+                }
+                return null;
+            }
+            finally { Release(shapes); }
+        }
+
+        internal static bool RestorePicture(WordInterop.Window window, WordInterop.Range range, bool inline, string drawingId, bool select = false, bool scroll = true) {
+            object target = null;
+            try {
+                target = ResolvePicture(range, inline, drawingId);
+                if (target == null) {
                     return false;
                 }
-                if (inline) {
-                    inlines = range.InlineShapes;
-                    if (range.End - range.Start != 1 || inlines.Count != 1) {
-                        return false;
-                    }
-                    var picture = inlines[1];
-                    target = picture;
-                    if (!PictureHitResolver.IsPicture(picture)) {
-                        return false;
-                    }
-                }
-                else {
-                    shapes = range.ShapeRange;
-                    for (int i = 1; i <= shapes.Count; i++) {
-                        var shape = shapes[i];
-                        if (shape.ID.ToString(CultureInfo.InvariantCulture) == drawingId) {
-                            target = shape;
-                            break;
-                        }
-                        Release(shape);
-                    }
-                    if (target == null) {
-                        return false;
-                    }
-                }
                 object viewportTarget = inline ? (object)range : target;
-                if (!IsVisible(window, viewportTarget)) {
+                if (select) {
+                    if (inline) {
+                        range.Select();
+                    }
+                    else {
+                        ((WordInterop.Shape)target).Select();
+                    }
+                }
+                if (scroll && !IsVisible(window, viewportTarget)) {
                     window.ScrollIntoView(viewportTarget, true);
                 }
                 return true;
             }
             catch (COMException) { return false; }
             catch (ArgumentException) { return false; }
-            finally { Release(target); Release(inlines); Release(shapes); }
+            finally { Release(target); }
+        }
+
+        internal static Rect? Viewport(WordInterop.Window window) {
+            Rect? result = null;
+            EnumChildWindows(new IntPtr(window.Hwnd), (child, _) => {
+                var name = new StringBuilder(32);
+                GetClassName(child, name, name.Capacity);
+                if (name.ToString() == "_WwG" && IsWindowVisible(child) && GetClientRect(child, out NativeRect client)) {
+                    var origin = new NativePoint();
+                    if (ClientToScreen(child, ref origin)) {
+                        var rect = new Rect(origin.X, origin.Y, Math.Max(0, client.Right), Math.Max(0, client.Bottom));
+                        if (!result.HasValue || rect.Width * rect.Height > result.Value.Width * result.Value.Height) {
+                            result = rect;
+                        }
+                    }
+                }
+                return true;
+            }, IntPtr.Zero);
+            return result;
         }
 
         internal static void RestoreSelection(WordInterop.Window window, WordInterop.Range range) {

@@ -1,6 +1,8 @@
 using System;
 using System.Globalization;
 using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -61,7 +63,132 @@ namespace WordLens.Tests {
                 encoder.Save(output);
             }
         }
+        private static void InterruptedEntranceCloseTests() {
+            var previous = SynchronizationContext.Current;
+            SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+            try {
+                foreach (bool expand in new[] { true, false }) {
+                    foreach (string mode in new[] { "fast", "late", "null", "invalid", "throw", "handoff" }) {
+                        var window = new ViewerWindow(IntPtr.Zero, CultureInfo.GetCultureInfo("en"),
+                            expand ? (Rect?)TransitionSource() : null) {
+                            AnimationOverride = true
+                        };
+                        var pending = new TaskCompletionSource<Rect?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                        int lookups = 0, closed = 0, frames = 0;
+                        bool frozen = false, held = false, hidden = true, continuous = true, handoff = false;
+                        Border picture = null;
+                        Border ghost = null;
+                        ScaleTransform scale = null;
+                        RotateTransform rotation = null;
+                        TranslateTransform center = null;
+                        double lastScaleX = 0, lastScaleY = 0, lastAngle = 0, lastDistance = 0, lastOpacity = 0;
+                        int handoffFrames = 0;
+                        string scenario = (expand ? "expand/" : "fade/") + mode;
+                        bool returns = mode == "fast" || mode == "late" || mode == "handoff";
+                        Point target = default(Point);
+                        EventHandler render = (s, e) => {
+                            frames++;
+                            if (handoff) {
+                                handoffFrames++;
+                            }
+                            hidden &= picture.Visibility == Visibility.Hidden;
+                            double distance = (new Point(center.X, center.Y) - target).LengthSquared;
+                            bool frameContinuous = scale.ScaleX <= lastScaleX + .000001 && scale.ScaleY <= lastScaleY + .000001 &&
+                                Math.Abs(rotation.Angle) <= lastAngle + .000001 && distance <= lastDistance + .001 &&
+                                (returns && mode != "late" || ghost.Opacity <= lastOpacity + .000001);
+                            if (continuous && !frameContinuous) {
+                                CaptureTransitionFrame(window, "interrupted-jump-" + scenario.Replace('/', '-'));
+                            }
+                            continuous &= frameContinuous;
+                            lastScaleX = scale.ScaleX;
+                            lastScaleY = scale.ScaleY;
+                            lastAngle = Math.Abs(rotation.Angle);
+                            lastDistance = distance;
+                            lastOpacity = ghost.Opacity;
+                        };
+                        try {
+                            window.Show();
+                            window.UpdateLayout();
+                            window.SetImage(TransitionBitmap());
+                            window.UpdateLayout();
+                            PumpViewer(70);
+                            picture = FindVisual<Border>(window, "Picture");
+                            ghost = FindVisual<Border>(window, "TransitionPicture");
+                            scale = TransitionField<ScaleTransform>(window, "transitionScale");
+                            rotation = TransitionField<RotateTransform>(window, "transitionRotation");
+                            center = TransitionField<TranslateTransform>(window, "transitionCenter");
+                            Check(ghost != null && (expand ? scale.ScaleX < 1 : ghost.Opacity < 1),
+                                "Close probe starts during entrance: " + scenario);
+                            var source = TransitionSource();
+                            target = FindVisual<Grid>(window, "ImageCanvas").PointFromScreen(
+                                new Point(source.X + source.Width / 2, source.Y + source.Height / 2));
+                            lastScaleX = scale.ScaleX;
+                            lastScaleY = scale.ScaleY;
+                            lastAngle = Math.Abs(rotation.Angle);
+                            lastDistance = (new Point(center.X, center.Y) - target).LengthSquared;
+                            lastOpacity = ghost.Opacity;
+                            if (mode == "handoff") {
+                                window.BeforeFinalCloseAsync = () => { handoff = true; return Task.Delay(180); };
+                            }
+                            window.CloseTargetRequestedAsync = token => {
+                                lookups++;
+                                frozen = !scale.HasAnimatedProperties && !rotation.HasAnimatedProperties &&
+                                    !center.HasAnimatedProperties && !ghost.HasAnimatedProperties;
+                                double x = center.X, y = center.Y, sx = scale.ScaleX, sy = scale.ScaleY,
+                                    angle = rotation.Angle, opacity = ghost.Opacity;
+                                // A synchronous provider can pump messages; the entrance must already be stopped.
+                                PumpViewer(60);
+                                held = x == center.X && y == center.Y && sx == scale.ScaleX && sy == scale.ScaleY &&
+                                    angle == rotation.Angle && opacity == ghost.Opacity;
+                                if (mode == "fast" || mode == "handoff") {
+                                    return Task.FromResult<Rect?>(TransitionSource());
+                                }
+                                return pending.Task;
+                            };
+                            window.Closed += (s, e) => {
+                                CompositionTarget.Rendering -= render;
+                                closed++;
+                            };
+                            CompositionTarget.Rendering += render;
+                            typeof(ViewerWindow).GetMethod("PressCanvas", BindingFlags.Instance | BindingFlags.NonPublic)
+                                .Invoke(window, new object[] { new Point(1, 1) });
+                            Check(window.IsClosing && frozen && held && ReferenceEquals(ghost, FindVisual<Border>(window, "TransitionPicture")),
+                                "Background close freezes entrance before target lookup: " + scenario);
+                            window.Close();
+                            if (mode != "fast" && mode != "handoff") {
+                                PumpViewer(120);
+                                if (mode == "throw") {
+                                    pending.SetException(new InvalidOperationException("Target unavailable"));
+                                }
+                                else {
+                                    pending.SetResult(mode == "late" ? TransitionSource() : mode == "invalid"
+                                        ? (Rect?)new Rect(-1e6, 0, 100, 80) : null);
+                                }
+                            }
+                            PumpViewer(500);
+                            if (mode == "handoff") {
+                                WaitUntil(() => closed == 1);
+                            }
+                            Check(continuous, "Interrupted entrance preserves pose and opacity through old completion: " + scenario);
+                            if (mode == "handoff") {
+                                Check(handoff && handoffFrames >= 2, "Final handoff keeps the last exit frame until destruction: " + scenario);
+                            }
+                            Check(hidden && frames >= 2 && closed == 1 && lookups == 1 && !window.IsVisible,
+                                "Interrupted entrance never reveals normal image and closes once: " + scenario +
+                                " hidden=" + hidden + " frames=" + frames + " closed=" + closed + " lookups=" + lookups + " visible=" + window.IsVisible);
+                        }
+                        finally {
+                            CompositionTarget.Rendering -= render;
+                            pending.TrySetResult(null);
+                            window.CloseImmediately();
+                        }
+                    }
+                }
+            }
+            finally { SynchronizationContext.SetSynchronizationContext(previous); }
+        }
         private static void TransitionViewerTests() {
+            InterruptedEntranceCloseTests();
             ViewerThreadTests();
             PresentationTests();
             CloseLifecycleTests();

@@ -7,6 +7,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
+Import-Module (Join-Path $PSScriptRoot 'InstallerCommit.psm1') -Force
+$installerCommit = Get-WordLensInstallerCommit -Repository $repo
 $outputRoot = Join-Path $repo 'artifacts'
 if ($PSBoundParameters.ContainsKey('OutputDirectory')) {
     if ([string]::IsNullOrWhiteSpace($OutputDirectory)) { throw 'OutputDirectory must not be empty.' }
@@ -29,15 +31,12 @@ $environment = & (Join-Path $PSScriptRoot 'Initialize-Environment.ps1') -Certifi
 $cert = $environment.Certificate
 $vs = $environment.VisualStudio
 Import-Module (Join-Path $PSScriptRoot 'InnoSetup.psm1') -Force
-Import-Module (Join-Path $PSScriptRoot 'VstoRuntime.psm1') -Force
 $dependency = Get-Content -Raw (Join-Path $repo 'installer/Dependencies.json') | ConvertFrom-Json
 $rsa = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($cert)
 try { $publicKey = $rsa.ToXmlString($false) } finally { $rsa.Dispose() }
-$tools = Join-Path $repo 'artifacts/installer-tools'
 $IsccPath = Resolve-WordLensRepositoryInnoSetup -Repository $repo
-$RuntimePath = Resolve-WordLensVstoRuntime -ToolsDirectory $tools -DownloadUrl $dependency.VstoRuntime.Url -Version $dependency.VstoRuntime.Version -Sha256 $dependency.VstoRuntime.Sha256
 if (!$ChineseMessagesPath) { $ChineseMessagesPath = Join-Path $repo 'installer/ChineseSimplified.isl' }
-foreach ($file in @($IsccPath, $RuntimePath, $ChineseMessagesPath)) {
+foreach ($file in @($IsccPath, $ChineseMessagesPath)) {
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Required build input missing: $file" }
 }
 [xml]$props = Get-Content (Join-Path $repo 'Directory.Build.props')
@@ -61,6 +60,7 @@ $buildArgs = @(
     '/t:Build', '/m:1', '/v:minimal', '/p:Configuration=Release', '/p:UseSharedCompilation=false',
     '/p:DebugSymbols=false', '/p:DebugType=None',
     "/p:ManifestCertificateThumbprint=$($cert.Thumbprint)", "/p:WordLensPackagingTargets=$isolatedPath",
+    "/p:WordLensInstallerCommit=$installerCommit",
     "/p:OutputPath=$payload\", "/p:ApplicationVersion=$version.0",
     "/p:VSToolsPath=$(Split-Path (Split-Path $vs.OfficeTargetsPath -Parent) -Parent)"
 )
@@ -93,7 +93,7 @@ Copy-Item (Join-Path $repo 'installer/Installation.md') (Join-Path $payload 'Ins
 Copy-Item (Join-Path $repo 'LICENSE') (Join-Path $payload 'LICENSE')
 $out = Join-Path $outputRoot 'releases'
 $null = New-Item -ItemType Directory -Force $out
-& $IsccPath "/DPayload=$payload" "/DHelper=$helper" "/DRuntime=$RuntimePath" "/DRuntimeSha256=$($dependency.VstoRuntime.Sha256)" "/DChineseMessages=$ChineseMessagesPath" "/DOutput=$out" "/DAppVersion=$version" (Join-Path $repo 'installer/WordLens.iss')
+& $IsccPath "/DPayload=$payload" "/DHelper=$helper" "/DRuntimeUrl=$($dependency.VstoRuntime.Url)" "/DRuntimeSha256=$($dependency.VstoRuntime.Sha256)" "/DChineseMessages=$ChineseMessagesPath" "/DOutput=$out" "/DAppVersion=$version" (Join-Path $repo 'installer/WordLens.iss')
 if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
 $exe = Join-Path $out "WordLens-$version-win-x64-setup.exe"
 $hash = Get-FileHash -LiteralPath $exe -Algorithm SHA256

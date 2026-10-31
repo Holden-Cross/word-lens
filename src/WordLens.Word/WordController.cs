@@ -15,10 +15,17 @@ using WordInterop = Microsoft.Office.Interop.Word;
 
 namespace WordLens.Word {
     public sealed class WordController : IDisposable {
+        // Run before instance fields touch WPF on Word's original thread.
+        static WordController() {
+            ViewerDpi.Configure();
+        }
+
         private readonly WordInterop.Application application;
         private readonly Control dispatcher = new Control();
         private readonly System.Windows.Forms.Timer lifetime = new System.Windows.Forms.Timer { Interval = 250 };
         private ViewerSession viewer;
+        private ViewerRuntime viewerRuntime;
+        private readonly bool warmupEnabled;
         private readonly System.Windows.Threading.Dispatcher wordDispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
         private CancellationTokenSource cancellation;
         private WordInterop.Window source;
@@ -33,6 +40,8 @@ namespace WordLens.Word {
         private readonly List<PictureIndexEntry> pictures = new List<PictureIndexEntry>();
         private readonly Dictionary<PictureIndexEntry, CachedImage> cache = new Dictionary<PictureIndexEntry, CachedImage>();
         private readonly SemaphoreSlim decodeGate = new SemaphoreSlim(1, 1);
+        internal Func<ImageSnapshot, CancellationToken, BitmapSource> ImageDecoder = ImagePipeline.Decode;
+        internal Func<ViewerWindow> WindowFactory;
         private CancellationTokenSource imageCancellation;
         private ImageSnapshot currentSnapshot;
         private WordInterop.Range initialRange;
@@ -40,6 +49,11 @@ namespace WordLens.Word {
         private bool initialInline;
         private System.Windows.Rect? initialBounds;
         private PictureIndexEntry shownPicture;
+        private LocateAnchor shownLocateAnchor;
+        private LocateScroll pendingLocate, activeLocate;
+        private readonly LocateStepCache locateSteps = new LocateStepCache();
+        private Task locateCompletion = Task.CompletedTask;
+        private LocateResult lastLocateResult;
         private int currentIndex = -1, requestVersion;
         private PictureIndexBuilder indexBuilder;
         private PictureIndexEntry currentPicture;
@@ -48,18 +62,41 @@ namespace WordLens.Word {
         private sealed class CachedImage {
             public string Hash; public BitmapSource Bitmap;
         }
-        public WordController(WordInterop.Application application) {
+        public WordController(WordInterop.Application application) : this(application, true) { }
+
+        internal WordController(WordInterop.Application application, bool warmupEnabled) {
             this.application = application;
+            this.warmupEnabled = warmupEnabled;
+            viewerRuntime = new ViewerRuntime(warmupEnabled);
+            ObserveRuntimeReady(viewerRuntime);
             ExportRecovery.StartCleanup();
             var handle = dispatcher.Handle;
             application.WindowBeforeDoubleClick += BeforeDoubleClick;
             application.DocumentBeforeClose += DocumentBeforeClose;
+            application.WindowActivate += WindowActivate;
             ((WordInterop.ApplicationEvents4_Event)application).Quit += Quit;
             lifetime.Tick += (s, e) => CheckSource();
             DiagnosticLog.Write("ControllerStarted");
         }
+        private async void ObserveRuntimeReady(ViewerRuntime runtime) {
+            try {
+                await runtime.Ready.ConfigureAwait(false);
+                await wordDispatcher.InvokeAsync(() => DiagnosticLog.Write("PreviewRuntimeReadyMs=" +
+                    runtime.StartupMilliseconds.ToString("F1", CultureInfo.InvariantCulture))).Task.ConfigureAwait(false);
+                var result = await runtime.Warmup.ConfigureAwait(false);
+                await wordDispatcher.InvokeAsync(() => {
+                    DiagnosticLog.Write("PreviewWarmup Status=" + result.Status + " Ms=" + result.Milliseconds.ToString("F1", CultureInfo.InvariantCulture) +
+                        " Error=" + (result.ErrorType ?? "None"));
+                    foreach (string stage in result.Stages) {
+                        DiagnosticLog.Write("PreviewWarmupStage " + stage);
+                    }
+                }).Task.ConfigureAwait(false);
+            }
+            catch (Exception) { /* A failed prewarm is retired and replaced on the next request. */ }
+        }
         private void BeforeDoubleClick(WordInterop.Selection selected, ref bool cancel) {
             wordDispatcher.VerifyAccess();
+            activeLocate?.Cancel(LocateCancelReason.UserInput);
             var preflightClock = System.Diagnostics.Stopwatch.StartNew();
             if (disposed) {
                 return;
@@ -83,12 +120,22 @@ namespace WordLens.Word {
                     return;
                 }
 
-                if (!GetCursorPos(out Point point)) {
-                    return;
+                PictureHit resolved;
+                // Do not let Office's incoming System-aware callback virtualize the
+                // cursor differently from this Word window's GetPoint/RangeFromPoint.
+                // Restore before preflight, posting work, or opening any viewer UI.
+                using (var dpi = new WindowDpiContext(new IntPtr(window.Hwnd))) {
+                    DiagnosticLog.Write("HitDpi Thread=" + dpi.PreviousContext.ToInt64().ToString("X") +
+                        " Window=" + dpi.WindowContext.ToInt64().ToString("X") +
+                        " Dpi=" + GetDpiForWindow(new IntPtr(window.Hwnd)));
+                    if (!GetCursorPos(out Point point)) {
+                        DiagnosticLog.Write("HitRejected=CursorUnavailable");
+                        return;
+                    }
+                    DiagnosticLog.Write("HitCursor=" + point.X + "," + point.Y);
+                    object hit = window.RangeFromPoint(point.X, point.Y);
+                    resolved = PictureHitResolver.Resolve(window, selected, hit, point.X, point.Y);
                 }
-
-                object hit = window.RangeFromPoint(point.X, point.Y);
-                var resolved = PictureHitResolver.Resolve(window, selected, hit, point.X, point.Y);
                 if (resolved == null) {
                     return;
                 }
@@ -101,9 +148,11 @@ namespace WordLens.Word {
                 Guid newSession = Guid.NewGuid();
                 var instance = drawingId ?? range.Start.ToString(CultureInfo.InvariantCulture);
                 ImageSnapshot snapshot = null;
+                PictureSource capturedSource = null;
                 string loadError = null;
                 try {
-                    snapshot = PictureSource.Capture(range, inline, drawingId).Read(newSession, instance, inline);
+                    capturedSource = PictureSource.Capture(range, inline, drawingId);
+                    snapshot = capturedSource.Read(newSession, instance, inline, metadataOnly: true);
                 }
                 catch (ImageReadException ex) {
                     DiagnosticLog.Write("Preflight=" + ex.Code);
@@ -129,7 +178,8 @@ namespace WordLens.Word {
                 cancel = true;
                 DiagnosticLog.Write("Accepted");
                 DiagnosticLog.Write("PreflightMs=" + preflightClock.ElapsedMilliseconds);
-                dispatcher.BeginInvoke(new Action(() => Open(newSession, snapshot, loadError)));
+                DiagnosticLog.Write("Startup Session=" + newSession + " Stage=Preflight Ms=" + preflightClock.Elapsed.TotalMilliseconds.ToString("F1", CultureInfo.InvariantCulture));
+                dispatcher.BeginInvoke(new Action(() => OpenCore(newSession, null, loadError, capturedSource, preflightClock)));
             }
             catch (Exception ex) {
                 Diagnose(ex);
@@ -138,12 +188,16 @@ namespace WordLens.Word {
                 }
             }
         }
-        private async void Open(Guid requestSession, ImageSnapshot snapshot, string loadError) {
+        private void Open(Guid requestSession, ImageSnapshot snapshot, string loadError) => OpenCore(requestSession, snapshot, loadError);
+
+        private async void OpenCore(Guid requestSession, ImageSnapshot snapshot, string loadError,
+            PictureSource capturedSource = null, System.Diagnostics.Stopwatch openingClock = null) {
             if (disposed || !pending || source == null || session != requestSession) {
                 return;
             }
 
             try {
+                openingClock = openingClock ?? System.Diagnostics.Stopwatch.StartNew();
                 cancellation = new CancellationTokenSource();
                 // Startup now yields to another STA. Protect the captured source before
                 // yielding, including the interval before the preview HWND exists.
@@ -151,11 +205,23 @@ namespace WordLens.Word {
                     EnableWindow(hwnd, false);
                     sourceDisabled = true;
                 }
-                viewer = new ViewerSession(hwnd, Language(), initialBounds,
+                var workCancellation = cancellation;
+                if (viewerRuntime.IsStopping) {
+                    await viewerRuntime.Stopped;
+                    if (disposed || session != requestSession) {
+                        return;
+                    }
+                    viewerRuntime = new ViewerRuntime(warmupEnabled);
+                    ObserveRuntimeReady(viewerRuntime);
+                }
+                viewer = new ViewerSession(viewerRuntime, hwnd, Language(), initialBounds,
                     (action, version) => OnWord(requestSession, version, action), Navigate, Retry, Save, Copy,
                     token => currentSnapshot != null && currentSnapshot.CanAnimateFromWord && shownPicture != null
                         ? shownPicture.TryGetScreenBounds(source) : null,
-                    BeginClosing, EnableSource, EndSession, message => DiagnosticLog.Write(message));
+                    BeginClosing, EnableSource, EndSession, message => DiagnosticLog.Write(message), createWindow: WindowFactory, locate: SubmitLocate,
+                    stopWork: () => { try { workCancellation.Cancel(); } catch (ObjectDisposedException) { } },
+                    startupMeasured: stage => "Startup Session=" + requestSession + " Stage=" + stage + " Ms=" +
+                        (openingClock?.Elapsed.TotalMilliseconds ?? 0).ToString("F1", CultureInfo.InvariantCulture));
                 // Preflight already validated this instance; no extra XML export is needed.
                 currentPicture = new PictureIndexEntry {
                     Range = initialRange.Duplicate,
@@ -172,6 +238,10 @@ namespace WordLens.Word {
                 currentIndex = 0;
                 indexReady = false;
                 var startingViewer = viewer;
+                // Load posts to the ready window asynchronously; decoding need not wait for WPF startup.
+                var firstImageClock = System.Diagnostics.Stopwatch.StartNew();
+                var firstLoad = LoadCore(snapshot, loadError, capturedSource);
+                capturedSource = null; // Do not retain the XML tree through deferred indexing.
                 await startingViewer.Ready;
                 wordDispatcher.VerifyAccess();
                 if (session != requestSession || viewer != startingViewer || startingViewer.IsClosing) {
@@ -181,8 +251,7 @@ namespace WordLens.Word {
                 pending = false;
                 lifetime.Start();
                 DiagnosticLog.Write("ViewerOpened Session=" + requestSession);
-                var firstImageClock = System.Diagnostics.Stopwatch.StartNew();
-                await Load(snapshot, loadError);
+                await firstLoad;
                 if (session != requestSession || viewer == null || viewer.IsClosing) {
                     return;
                 }
@@ -197,6 +266,8 @@ namespace WordLens.Word {
 
                 viewer.RefreshPointer();
                 DiagnosticLog.Write("EntranceSettled Session=" + requestSession + " FirstImagePresentedMs=" + firstImageClock.ElapsedMilliseconds);
+                DiagnosticLog.Write("Startup Session=" + requestSession + " Stage=EntranceSettled Ms=" +
+                    (openingClock?.Elapsed.TotalMilliseconds ?? firstImageClock.Elapsed.TotalMilliseconds).ToString("F1", CultureInfo.InvariantCulture));
                 await BuildIndex(requestSession);
                 if (session == requestSession && viewer == openingViewer && !openingViewer.IsClosing) {
                     Prefetch(requestSession, requestVersion);
@@ -368,7 +439,9 @@ namespace WordLens.Word {
             TrimCache();
             viewer.SetIndex(currentIndex, pictures.Count, indexReady);
         }
-        private async Task Load(ImageSnapshot snapshot, string error = null) {
+        private Task Load(ImageSnapshot snapshot, string error = null) => LoadCore(snapshot, error);
+
+        private async Task LoadCore(ImageSnapshot snapshot, string error, PictureSource capturedSource = null) {
             if (viewer == null || viewer.IsClosing) {
                 return;
             }
@@ -381,23 +454,45 @@ namespace WordLens.Word {
             var token = imageCancellation.Token;
             currentSnapshot = null;
             shownPicture = null;
+            shownLocateAnchor?.Dispose();
+            shownLocateAnchor = null;
             viewer.SetLoading(version);
+            LocateAnchor candidate = null;
             try {
                 if (error != null) {
                     viewer.SetError(error);
                     return;
                 }
-                if (snapshot == null) {
-                    snapshot = ReadPicture(requestedPicture, activeSession);
+                if (capturedSource != null) {
+                    candidate = LocateAnchor.Capture(requestedPicture);
+                    string instance = requestedPicture.DrawingId ?? requestedPicture.Position.ToString(CultureInfo.InvariantCulture);
+                    bool inline = requestedPicture.Inline;
+                    var readClock = System.Diagnostics.Stopwatch.StartNew();
+                    snapshot = await Task.Run(() => {
+                        token.ThrowIfCancellationRequested();
+                        var result = capturedSource.Read(activeSession, instance, inline);
+                        token.ThrowIfCancellationRequested();
+                        return result;
+                    }, token);
+                    capturedSource = null;
+                    DiagnosticLog.Write("SnapshotReadMs=" + readClock.ElapsedMilliseconds);
+                }
+                else {
+                    if (snapshot == null) {
+                        snapshot = ReadPicture(requestedPicture, activeSession, token);
+                    }
+                    candidate = LocateAnchor.Capture(requestedPicture);
                 }
 
-                string hash = Hash(snapshot);
+                string hash = await Task.Run(() => { token.ThrowIfCancellationRequested(); return Hash(snapshot); }, token);
                 BitmapSource bitmap;
                 if (cache.TryGetValue(requestedPicture, out CachedImage cached) && cached.Hash == hash) {
                     bitmap = cached.Bitmap;
                 }
                 else {
+                    var decodeClock = System.Diagnostics.Stopwatch.StartNew();
                     bitmap = await Decode(snapshot, token);
+                    DiagnosticLog.Write("ImageDecodeMs=" + decodeClock.ElapsedMilliseconds);
                 }
 
                 if (session != activeSession || version != requestVersion || viewer == null || viewer.IsClosing || token.IsCancellationRequested) {
@@ -415,20 +510,23 @@ namespace WordLens.Word {
                 }
 
                 shownPicture = requestedPicture;
+                shownLocateAnchor = candidate;
+                candidate = null;
                 DiagnosticLog.Write("ImageShown=" + bitmap.PixelWidth + "x" + bitmap.PixelHeight);
             }
             catch (OperationCanceledException) { }
             catch (Exception ex) {
                 Diagnose(ex);
-                if (session == activeSession && version == requestVersion && viewer != null) {
+                if (session == activeSession && version == requestVersion && viewer != null && !viewer.IsClosing && !token.IsCancellationRequested) {
                     viewer.SetError((ex as ImageReadException)?.Code);
                 }
             }
+            finally { candidate?.Dispose(); }
         }
-        private ImageSnapshot ReadPicture(PictureIndexEntry entry, Guid activeSession) {
+        private ImageSnapshot ReadPicture(PictureIndexEntry entry, Guid activeSession, CancellationToken token) {
             wordDispatcher.VerifyAccess();
             try {
-                return entry.Read(activeSession);
+                return entry.Read(activeSession, token);
             }
             finally {
                 if (session == activeSession) {
@@ -439,7 +537,7 @@ namespace WordLens.Word {
         private async Task<BitmapSource> Decode(ImageSnapshot snapshot, CancellationToken token) {
             await decodeGate.WaitAsync(token);
             try {
-                return await Task.Run(() => ImagePipeline.Decode(snapshot, token), token);
+                return await Task.Run(() => ImageDecoder(snapshot, token), token);
             }
             finally { decodeGate.Release(); }
         }
@@ -513,7 +611,7 @@ namespace WordLens.Word {
                 try {
                     var token = imageCancellation.Token;
                     DiagnosticLog.Write("PrefetchStarting Session=" + activeSession + " Version=" + version);
-                    var snapshot = ReadPicture(targetPicture, activeSession);
+                    var snapshot = ReadPicture(targetPicture, activeSession, token);
                     string hash = Hash(snapshot);
                     var bitmap = await Decode(snapshot, token);
                     if (session != activeSession || version != requestVersion || token.IsCancellationRequested) {
@@ -553,6 +651,8 @@ namespace WordLens.Word {
             return CultureInfo.GetCultureInfo(culture.Name == "zh-CN" || culture.Name == "zh-SG" || culture.Name == "zh-Hans" ? "zh-CN" : "en");
         }
         private void DocumentBeforeClose(WordInterop.Document doc, ref bool cancel) {
+            activeLocate?.Cancel(LocateCancelReason.SourceUnavailable);
+            locateSteps.Clear();
             // Word can supply a different COM wrapper in event callbacks. Compare live
             // FullName values as well, so Save As since the last preview is covered.
             foreach (var cachedDocument in documentIndexes.Keys.ToArray()) {
@@ -592,6 +692,28 @@ namespace WordLens.Word {
                 EndSession();
             }
         }
+        private void WindowActivate(WordInterop.Document doc, WordInterop.Window window) {
+            activeLocate?.Cancel(LocateCancelReason.WindowChanged);
+        }
+        private void SubmitLocate(int version, long clickedAt) {
+            wordDispatcher.VerifyAccess();
+            DiagnosticLog.Write("LocateSubmitted QueueMs=" + LocateScroll.MillisecondsSince(clickedAt).ToString("F1", CultureInfo.InvariantCulture));
+            if (disposed || viewer == null || shownLocateAnchor == null || source == null || version != requestVersion) {
+                return;
+            }
+            var anchor = shownLocateAnchor;
+            shownLocateAnchor = null;
+            try {
+                if (!anchor.IsAlive()) {
+                    anchor.Dispose();
+                    return;
+                }
+                pendingLocate?.Dispose();
+                lastLocateResult = null;
+                pendingLocate = new LocateScroll(source, anchor, locateSteps, message => DiagnosticLog.Write(message), clickedAt);
+            }
+            catch (Exception ex) { anchor.Dispose(); Diagnose(ex); }
+        }
         private void BeginClosing() {
             requestVersion++;
             imageCancellation?.Cancel();
@@ -624,27 +746,31 @@ namespace WordLens.Word {
             cancellation = null;
             viewer = null;
             EnableSource();
+            var locate = pendingLocate;
+            IntPtr locateHandle = hwnd;
+            pendingLocate = null;
             if (!exiting && IsWindow(hwnd)) {
+                bool located = locate != null;
                 try {
                     source.Activate();
                     var currentSelection = source.Selection;
-                    if (selectedShape != null) {
+                    if (!located && selectedShape != null) {
                         bool sameShape = currentSelection.Type == WordInterop.WdSelectionType.wdSelectionShape &&
                             currentSelection.ShapeRange.Count == 1 && currentSelection.ShapeRange[1].ID == selectedShape.ID;
                         if (!sameShape) {
                             selectedShape.Select();
                         }
                     }
-                    else if (selection != null && (currentSelection.Range.Start != selection.Start || currentSelection.Range.End != selection.End)) {
+                    else if (!located && selection != null && (currentSelection.Range.Start != selection.Start || currentSelection.Range.End != selection.End)) {
                         selection.Select();
                     }
                 }
                 catch (Exception ex) { Diagnose(ex); }
                 try {
-                    if (source.HorizontalPercentScrolled != horizontal) {
+                    if (!located && source.HorizontalPercentScrolled != horizontal) {
                         source.HorizontalPercentScrolled = horizontal;
                     }
-                    if (!SourceViewport.RestorePicture(source, initialRange, initialInline, initialDrawingId)) {
+                    if (!located && !SourceViewport.RestorePicture(source, initialRange, initialInline, initialDrawingId)) {
                         SourceViewport.RestoreSelection(source, selection);
                     }
                 }
@@ -660,6 +786,34 @@ namespace WordLens.Word {
                 catch (Exception ex) { Diagnose(ex); }
             }
             ResetReferences();
+            if (locate != null) {
+                if (exiting || disposed) {
+                    locate.Dispose();
+                }
+                else {
+                    activeLocate?.Cancel();
+                    activeLocate = locate;
+                    IntPtr foreground = LocateInput.Foreground;
+                    locate.Start(System.Windows.SystemParameters.ClientAreaAnimation, () =>
+                        !disposed && !exiting && activeLocate == locate && session == Guid.Empty &&
+                        IsWindow(locateHandle) && LocateInput.Foreground == foreground,
+                        () => disposed || exiting || activeLocate != locate || session != Guid.Empty
+                            ? LocateCancelReason.ControllerStopped
+                            : !IsWindow(locateHandle) ? LocateCancelReason.SourceUnavailable : LocateCancelReason.WindowChanged);
+                    locateCompletion = FinishLocate(locate);
+                }
+            }
+        }
+        private async Task FinishLocate(LocateScroll operation) {
+            try {
+                await operation.Completion;
+            }
+            finally {
+                if (activeLocate == operation) {
+                    lastLocateResult = operation.Result;
+                    activeLocate = null;
+                }
+            }
         }
         private void EnableSource() {
             wordDispatcher.VerifyAccess();
@@ -669,6 +823,10 @@ namespace WordLens.Word {
             sourceDisabled = false;
         }
         private void ResetReferences() {
+            pendingLocate?.Dispose();
+            pendingLocate = null;
+            shownLocateAnchor?.Dispose();
+            shownLocateAnchor = null;
             if (initialRange != null && Marshal.IsComObject(initialRange)) {
                 Marshal.ReleaseComObject(initialRange);
             }
@@ -705,8 +863,10 @@ namespace WordLens.Word {
             }
 
             disposed = true;
+            activeLocate?.Cancel();
             application.WindowBeforeDoubleClick -= BeforeDoubleClick;
             application.DocumentBeforeClose -= DocumentBeforeClose;
+            application.WindowActivate -= WindowActivate;
             ((WordInterop.ApplicationEvents4_Event)application).Quit -= Quit;
             CloseViewer();
             // Word may stop pumping immediately after Quit/Shutdown. Release COM and
@@ -715,6 +875,8 @@ namespace WordLens.Word {
                 EndSession();
             }
             documentIndexes.Clear();
+            locateSteps.Clear();
+            viewerRuntime.Dispose();
             lifetime.Dispose();
             dispatcher.Dispose();
         }
@@ -723,6 +885,7 @@ namespace WordLens.Word {
             public int X, Y;
         }
         [DllImport("user32.dll")] private static extern bool GetCursorPos(out Point point);
+        [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr window);
         [DllImport("user32.dll")] private static extern bool EnableWindow(IntPtr window, bool enabled);
         [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr window);
         [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr window);

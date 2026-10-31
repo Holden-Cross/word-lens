@@ -388,7 +388,7 @@ namespace WordLens.Setup
                 {
                     case "environment": CheckEnvironment(); break;
                     case "runtime": return RuntimePresent() ? 0 : 10;
-                    case "config": Configuration.InitializeInstallation(); break;
+                    case "config": Configuration.EnsureDefaults(); break;
                     case "runtime-installed": Configuration.RecordVstoRuntimeInstallation(); break;
                     case "check": Check(); break;
                     case "begin": Begin(); break;

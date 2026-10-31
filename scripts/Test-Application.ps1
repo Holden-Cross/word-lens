@@ -9,6 +9,9 @@ param(
     [ValidateRange(0, 2147483)][int]$RetryDelaySeconds = 2
 )
 $ErrorActionPreference = 'Stop'
+if ($Word) {
+    Write-Host 'Do not interact with the computer during Word desktop tests. Switching windows, clicking, scrolling, or typing can interrupt Locate.'
+}
 $repo = Split-Path $PSScriptRoot -Parent
 Import-Module (Join-Path $PSScriptRoot 'ApplicationTestProcess.psm1') -Force
 $null = & (Join-Path $PSScriptRoot 'Initialize-Environment.ps1')
@@ -36,11 +39,14 @@ try {
     }
     Invoke-WordLensApplicationTest @execution -Name 'Unit tests'
     if ($Viewer) {
+        Invoke-WordLensApplicationTest @execution -Name 'Live viewer DPI tests' -Arguments '--viewer-dpi'
         Invoke-WordLensApplicationTest @execution -Name 'Viewer controls tests' -Arguments '--viewer-controls'
         Invoke-WordLensApplicationTest @execution -Name 'Viewer transition tests' -Arguments '--viewer-transitions'
         Invoke-WordLensApplicationTest @execution -Name 'Viewer smoke test' -Arguments '--viewer'
     }
     if ($Word) {
+        Invoke-WordLensApplicationTest @execution -Name 'Word monitor DPI tests' -Arguments '--word-monitors' -Word
+        Invoke-WordLensApplicationTest @execution -Name 'Word monitor DPI tests after warmup' -Arguments '--word-monitors-warm' -Word
         Invoke-WordLensApplicationTest @execution -Name 'Word startup index tests' -Arguments '--index-startup' -Word
         Invoke-WordLensApplicationTest @execution -Name 'Word transition tests' -Arguments '--word-transitions' -Word
         Invoke-WordLensApplicationTest @execution -Name 'Word integration tests' -Arguments '--word' -Word

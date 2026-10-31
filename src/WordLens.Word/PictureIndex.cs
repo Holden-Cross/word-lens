@@ -10,7 +10,8 @@ namespace WordLens.Word {
         public bool Inline;
         public int Position, Order;
         internal System.Windows.Rect? TryGetScreenBounds(WordInterop.Window window) => PicturePosition.TryGet(window, Range, Inline, DrawingId);
-        public ImageSnapshot Read(Guid session) {
+        public ImageSnapshot Read(Guid session, System.Threading.CancellationToken token = default) {
+            token.ThrowIfCancellationRequested();
             try {
                 if (Range == null || Range.StoryType != WordInterop.WdStoryType.wdMainTextStory) {
                     throw new ImageReadException("InstanceInvalid");
@@ -20,7 +21,7 @@ namespace WordLens.Word {
                     throw new ImageReadException("InstanceInvalid");
                 }
 
-                return PictureSource.Capture(Range, Inline, DrawingId).Read(session, DrawingId, Inline);
+                return PictureSource.Capture(Range, Inline, DrawingId, token).Read(session, DrawingId, Inline);
             }
             catch (System.Runtime.InteropServices.COMException) { throw new ImageReadException("InstanceInvalid"); }
         }
