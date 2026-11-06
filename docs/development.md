@@ -18,7 +18,7 @@
 
 ### 签名证书
 
-开发构建与安装包共用当前用户个人证书库中的 `WordLens Local Development` 自签名 RSA 代码签名证书。脚本优先复用有效、带私钥且剩余有效期超过七天的证书，多个候选选择到期最晚者；没有候选时创建 RSA 3072、SHA-256、一年有效期且私钥不可导出的证书。两个构建脚本均支持 `-CertificateThumbprint` 指定符合相同条件的证书。
+本地开发构建与本地安装包默认共用当前用户个人证书库中的 `WordLens Local Development` 自签名 RSA 代码签名证书。脚本优先复用有效、带私钥且剩余有效期超过七天的证书，多个候选选择到期最晚者；没有候选时创建 RSA 3072、SHA-256、一年有效期且私钥不可导出的证书。两个构建脚本均支持 `-CertificateThumbprint` 指定符合相同条件的证书。GitHub Actions 使用单独生成并保存在仓库 Secrets 中的发布证书，准备方式见下文“GitHub Actions 发布”。
 
 需要显式创建证书时：
 
@@ -41,6 +41,18 @@
 该入口在独立 PowerShell 进程中执行构建工具、证书、应用、安装及卸载测试，任一组失败返回非零。安装测试会构建签名安装包，可能下载依赖、创建或复用证书；注册及卸载测试使用隔离路径，运行库卸载使用模拟操作。
 
 执行前关闭 Word，使用可访问交互桌面、剪贴板、Word COM 及当前用户注册表的会话。查看器和 Word 测试会覆盖剪贴板；应用测试退出时清理其临时文档和目录。
+
+托管 Runner 使用独立 CI 测试入口，也可在本地运行：
+
+```powershell
+.\scripts\Test-CI.ps1
+# 仅验证发布证书生成、导入及失败处理
+.\scripts\Test-ReleaseSigning.ps1
+```
+
+`Test-CI.ps1` 在独立 PowerShell 进程中执行构建工具、开发及发布证书、基础应用和安装配置测试，任一组失败即停止。基础应用测试不传 `-Word` 或 `-Viewer`，安装测试使用 `-ConfigurationOnly`；不启动 Word、查看器交互测试或真实安装。它仍需要 .NET SDK、.NET Framework 4.8 targeting pack、Visual Studio Office 开发工具和 PIA；本地运行前也须关闭 Word，安装配置测试会拒绝在 Word 运行时清理数据。应用测试初始化会准备本地开发证书和 Office 配置，工作流在这些测试通过后再导入独立发布证书。
+
+`Test-ReleaseSigning.ps1` 使用一次性测试证书验证内存生成、手动密码确认、空输入自动生成密码及其 PFX 解密、有效期、签名用途、私钥匹配、导入、重复导入拒绝及错误输入。它不读取正式发布 Secrets；测试期间临时写入当前用户证书库，结束时清理测试证书及私钥。
 
 按需运行部分测试：
 
@@ -130,6 +142,43 @@
 固定依赖由 installer/Dependencies.json 管理。构建只准备 Inno Setup 工具。安装器在缺失 VSTO Runtime 时才下载运行库。更新清单前，从微软官方下载并核对有效的 Microsoft Corporation Authenticode 签名和文件版本，再记录 HTTPS 地址和 SHA-256。
 
 构建脚本还支持 `-CertificateThumbprint` 和 `-ChineseMessagesPath`，不提供 `IsccPath` 或 `RuntimePath` 参数。简体中文安装器翻译保留来源署名；Inno Setup 许可见[官方说明](https://jrsoftware.org/isorder.php)。安装包的权限、签名提示及运行库行为见[安装说明](../installer/Installation.md#安装与升级)。
+
+### GitHub Actions 发布
+
+工作流位于 [`.github/workflows/release.yml`](../.github/workflows/release.yml)，使用 `windows-2022` 和 PowerShell 7。先将工作流及相关脚本提交到默认分支 `master`，在仓库 `Settings → Actions → General` 启用 Actions，并允许工作流引用的 GitHub 官方 Actions。发布任务通过 `GITHUB_TOKEN` 的 `contents: write` 权限创建 Release，无需额外 PAT 或 GitHub CLI。
+
+首次配置时，在本地普通 PowerShell 7 终端生成独立发布证书：
+
+```powershell
+.\scripts\New-ReleaseSigningSecret.ps1
+# 可选：指定有效期，默认 1095 天，允许 8–36500 天
+.\scripts\New-ReleaseSigningSecret.ps1 -ValidDays 1825
+```
+
+上面两条命令按需选择一条执行。密码提示处可直接回车：脚本使用加密安全随机数生成器生成 32 字节随机数据，将其 Base64 作为 PFX 密码，无需再次确认，并在终端打印 `WORDLENS_SIGNING_PFX_PASSWORD=...`。也可手动输入非空密码，此时需要再次输入确认，手动密码不会打印。
+
+脚本在内存中生成 RSA 3072、SHA-256、自签名代码签名证书，并以 `WORDLENS_SIGNING_PFX_BASE64=...` 格式输出加密 PFX 的 Base64。自动生成密码时，两项连续打印如下；手动输入密码时只打印 PFX 一项：
+
+```text
+WORDLENS_SIGNING_PFX_PASSWORD=xxx
+WORDLENS_SIGNING_PFX_BASE64=xxx
+```
+
+证书保持现有校验所需的 `CN=WordLens Local Development` 身份，但使用独立密钥，不复用本地开发证书。
+
+在仓库 `Settings → Secrets and variables → Actions` 手工新增两个 Repository Secrets：`WORDLENS_SIGNING_PFX_BASE64`, `WORDLENS_SIGNING_PFX_PASSWORD`
+
+只在首次配置或主动轮换时生成证书，多次发布复用这两个 Secrets。
+
+`Import-ReleaseCertificate.ps1` 由工作流调用，从同名环境变量读取 Secrets，在内存中解码并验证 PFX，再将证书及私钥导入 Runner 的 `CurrentUser\My`，输出证书指纹。它要求单张符合项目身份及用途的自签名 RSA 证书、匹配私钥且剩余有效期超过七天；缺失、损坏、密码错误或同指纹证书已存在时失败，不生成替代证书。工作流将指纹传给 `Build-Installer.ps1 -CertificateThumbprint`，并在构建成功或失败后清理导入的证书及私钥。
+
+触发方式与结果：
+
+| 方式 | 行为 |
+| --- | --- |
+| 推送 `v*` 标签 | 校验、测试、构建并发布对应 GitHub Release |
+| Actions → Release → Run workflow，选择 `master`，`tag` 留空 | 构建本次选中的 master 提交，仅保存 Actions Artifact |
+| 同上，`tag` 填写已存在的标签 | 构建并发布指定标签，可用于补发 |
 
 ## 清理与诊断
 

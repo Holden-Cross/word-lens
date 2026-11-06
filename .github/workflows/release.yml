@@ -1,0 +1,215 @@
+# Repository setup: enable official Actions, then manually upload the two secrets
+# produced by scripts/New-ReleaseSigningSecret.ps1. No PAT or GitHub CLI is needed.
+# Manual runs must select master. Leave tag empty for an artifact-only build;
+# enter an existing vX.Y.Z tag to publish it. Pushes of v* tags publish automatically.
+# A failed upload leaves a draft for inspection: delete it manually before retrying.
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing vX.Y.Z tag to publish; leave empty to build master artifacts only'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  build:
+    name: Test and build installer
+    runs-on: windows-2022
+    timeout-minutes: 45
+    outputs:
+      tag: ${{ steps.target.outputs.tag }}
+      version: ${{ steps.target.outputs.version }}
+      commit: ${{ steps.target.outputs.commit }}
+      publish: ${{ steps.target.outputs.publish }}
+    steps:
+      - name: Check out event commit and full repository history
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate and check out build target
+        id: target
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_REF: ${{ github.ref }}
+          REQUESTED_TAG: ${{ inputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $tag = ''
+          if ($env:EVENT_NAME -eq 'workflow_dispatch') {
+              if ($env:EVENT_REF -cne 'refs/heads/master') { throw 'Manual runs must select master.' }
+              $tag = $env:REQUESTED_TAG
+          } elseif ($env:EVENT_NAME -eq 'push' -and $env:EVENT_REF.StartsWith('refs/tags/', [StringComparison]::Ordinal)) {
+              $tag = $env:EVENT_REF.Substring('refs/tags/'.Length)
+          } else { throw 'Unsupported release event.' }
+          if ($tag) {
+              if ($tag -cnotmatch '^v\d+\.\d+\.\d+$') { throw 'Release tag must have the form vX.Y.Z.' }
+              $commit = & git rev-parse --verify "refs/tags/${tag}^{commit}"
+              if ($LASTEXITCODE -ne 0) { throw 'Requested tag does not exist or does not point to a commit.' }
+          } else {
+              $commit = & git rev-parse --verify 'HEAD^{commit}'
+              if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the selected master commit.' }
+          }
+          if ($commit -cnotmatch '^[0-9a-f]{40}$') { throw 'Unexpected target commit.' }
+          # checkout with fetch-depth: 0 fetches all branches and tags, including origin/master.
+          & git merge-base --is-ancestor $commit refs/remotes/origin/master
+          if ($LASTEXITCODE -ne 0) { throw 'Build target must be reachable from origin/master.' }
+          & git checkout --detach $commit
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot check out the validated target commit.' }
+          [xml]$props = Get-Content -LiteralPath 'Directory.Build.props'
+          $version = [string]$props.Project.PropertyGroup.Version
+          if ($version -cnotmatch '^\d+\.\d+\.\d+$') { throw 'Project version must have three numeric parts.' }
+          if ($tag -and $tag -cne "v$version") { throw 'Release tag does not match Directory.Build.props.' }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "commit=$commit" >> $env:GITHUB_OUTPUT
+          "publish=$(([bool]$tag).ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          Write-Host "Validated commit $commit, version $version, publish: $([bool]$tag)"
+
+      - name: Run hosted-runner CI tests
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $null = New-Item -ItemType Directory -Path 'artifacts/ci-logs' -Force
+          & pwsh -NoProfile -NonInteractive -File ./scripts/Test-CI.ps1 2>&1 |
+              Tee-Object -FilePath 'artifacts/ci-logs/tests.log'
+          if ($LASTEXITCODE -ne 0) { throw "CI tests failed with exit code $LASTEXITCODE." }
+
+      - name: Import release certificate and build installer
+        env:
+          WORDLENS_SIGNING_PFX_BASE64: ${{ secrets.WORDLENS_SIGNING_PFX_BASE64 }}
+          WORDLENS_SIGNING_PFX_PASSWORD: ${{ secrets.WORDLENS_SIGNING_PFX_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $thumbprint = $null
+          try {
+              $thumbprint = & ./scripts/Import-ReleaseCertificate.ps1
+              if ($thumbprint -notmatch '^[0-9A-F]{40}$') { throw 'Import did not return one certificate thumbprint.' }
+              # A fresh, isolated output root prevents stale packages from being uploaded.
+              & ./scripts/Build-Installer.ps1 -CertificateThumbprint $thumbprint -OutputDirectory 'artifacts/ci-package' 2>&1 |
+                  Tee-Object -FilePath 'artifacts/ci-logs/build.log'
+          } finally {
+              if ($thumbprint -and (Test-Path -LiteralPath "Cert:\CurrentUser\My\$thumbprint")) {
+                  Remove-Item -LiteralPath "Cert:\CurrentUser\My\$thumbprint" -DeleteKey -Force
+              }
+              Remove-Item Env:WORDLENS_SIGNING_PFX_BASE64, Env:WORDLENS_SIGNING_PFX_PASSWORD -ErrorAction SilentlyContinue
+          }
+
+      - name: Verify expected release files
+        env:
+          RELEASE_VERSION: ${{ steps.target.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = "artifacts/ci-package/releases/WordLens-$env:RELEASE_VERSION-win-x64-setup.exe"
+          if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Expected installer is missing.' }
+          $expected = "{0}  {1}" -f (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash, [IO.Path]::GetFileName($exe)
+          if ((Get-Content -LiteralPath "$exe.sha256" -Raw).TrimEnd() -cne $expected) { throw 'Installer checksum mismatch.' }
+
+      - name: Save installer artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: wordlens-installer
+          path: |
+            artifacts/ci-package/releases/WordLens-${{ steps.target.outputs.version }}-win-x64-setup.exe
+            artifacts/ci-package/releases/WordLens-${{ steps.target.outputs.version }}-win-x64-setup.exe.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Save failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: wordlens-build-diagnostics
+          path: |
+            artifacts/ci-logs/tests.log
+            artifacts/ci-logs/build.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download validated installer artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: wordlens-installer
+          path: release-files
+
+      - name: Create draft, upload files, and publish
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
+        env:
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+          RELEASE_COMMIT: ${{ needs.build.outputs.commit }}
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            const crypto = require('crypto');
+            const { owner, repo } = context.repo;
+            const tag = process.env.RELEASE_TAG;
+            const version = process.env.RELEASE_VERSION;
+            const commit = process.env.RELEASE_COMMIT;
+            if (!/^v\d+\.\d+\.\d+$/.test(tag) || tag !== `v${version}` || !/^[0-9a-f]{40}$/.test(commit)) {
+              throw new Error('Invalid release metadata.');
+            }
+            // Include drafts: never overwrite any release or its attachments.
+            for await (const page of github.paginate.iterator(github.rest.repos.listReleases, { owner, repo, per_page: 100 })) {
+              if (page.data.some(release => release.tag_name === tag)) {
+                throw new Error(`Release ${tag} already exists. Inspect/delete any failed draft before retrying.`);
+              }
+            }
+            const tagRef = await github.rest.git.getRef({ owner, repo, ref: `tags/${tag}` });
+            let object = tagRef.data.object;
+            while (object.type === 'tag') {
+              object = (await github.rest.git.getTag({ owner, repo, tag_sha: object.sha })).data.object;
+            }
+            if (object.type !== 'commit' || object.sha !== commit) throw new Error('Tag changed after the build.');
+            const base = `WordLens-${version}-win-x64-setup.exe`;
+            const names = [base, `${base}.sha256`];
+            const directory = path.join(process.env.GITHUB_WORKSPACE, 'release-files');
+            const files = fs.readdirSync(directory).sort();
+            if (JSON.stringify(files) !== JSON.stringify([...names].sort())) throw new Error('Unexpected release files.');
+            const installer = fs.readFileSync(path.join(directory, base));
+            const expected = `${crypto.createHash('sha256').update(installer).digest('hex').toUpperCase()}  ${base}`;
+            if (fs.readFileSync(path.join(directory, `${base}.sha256`), 'ascii').trimEnd() !== expected) {
+              throw new Error('Downloaded installer checksum mismatch.');
+            }
+            const { data: release } = await github.rest.repos.createRelease({
+              owner, repo, tag_name: tag, target_commitish: commit,
+              name: `WordLens ${tag}`, draft: true, prerelease: false, generate_release_notes: true
+            });
+            core.info(`Created draft ${release.id}; a failure leaves it for manual inspection and removal.`);
+            for (const name of names) {
+              await github.rest.repos.uploadReleaseAsset({
+                owner, repo, release_id: release.id, name,
+                data: name === base ? installer : fs.readFileSync(path.join(directory, name)),
+                headers: { 'content-type': name === base ? 'application/octet-stream' : 'text/plain' }
+              });
+            }
+            const { data: published } = await github.rest.repos.updateRelease({ owner, repo, release_id: release.id, draft: false });
+            await core.summary.addLink(`Published ${tag}`, published.html_url).write();
