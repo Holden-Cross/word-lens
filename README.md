@@ -1,12 +1,28 @@
 <div align="center">
 
-![WordLens](docs/assets/wordlens.png)
+<img src="docs/assets/wordlens-banner.svg" width="100%" alt="WordLens 演示：双击 Word 正文中的山景图片，在查看器中放大预览">
 
 # WordLens
+
+**简体中文** | [English](README.en.md)
 
 **一款 Windows Word 图片查看插件，支持通过双击预览图片**
 
 </div>
+
+## 快速开始
+
+支持 Windows 11 x64，需安装 64 位桌面版 Microsoft 365 Word 或 Word 2024。
+
+1. 从 [GitHub Releases](https://github.com/Holden-Cross/word-lens/releases) 下载。同一版本附有 `.sha256` 校验文件。
+2. 保存文档并关闭 Word，然后运行安装程序。运行库、Windows 安全提示和卸载步骤见[安装说明](installer/Installation.md)。
+3. 启动 Word，打开 `.docx` 文档，双击正文中的图片即可预览。可预览的图片类型见[功能与支持范围](docs/spec.md)。
+
+## 隐私
+
+WordLens 在本地处理文档和图片。预览功能不联网，也不会上传文档或图片。缺少 VSTO Runtime 时，安装程序会提示下载安装运行库。
+
+本地数据和日志的存放位置见[配置与日志](installer/Installation.md#配置与日志)。
 
 ## 开发
 

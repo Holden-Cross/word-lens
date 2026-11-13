@@ -157,20 +157,9 @@
 
 上面两条命令按需选择一条执行。密码提示处可直接回车：脚本使用加密安全随机数生成器生成 32 字节随机数据，将其 Base64 作为 PFX 密码，无需再次确认，并在终端打印 `WORDLENS_SIGNING_PFX_PASSWORD=...`。也可手动输入非空密码，此时需要再次输入确认，手动密码不会打印。
 
-脚本在内存中生成 RSA 3072、SHA-256、自签名代码签名证书，并以 `WORDLENS_SIGNING_PFX_BASE64=...` 格式输出加密 PFX 的 Base64。自动生成密码时，两项连续打印如下；手动输入密码时只打印 PFX 一项：
-
-```text
-WORDLENS_SIGNING_PFX_PASSWORD=xxx
-WORDLENS_SIGNING_PFX_BASE64=xxx
-```
-
-证书保持现有校验所需的 `CN=WordLens Local Development` 身份，但使用独立密钥，不复用本地开发证书。
-
 在仓库 `Settings → Secrets and variables → Actions` 手工新增两个 Repository Secrets：`WORDLENS_SIGNING_PFX_BASE64`, `WORDLENS_SIGNING_PFX_PASSWORD`
 
-只在首次配置或主动轮换时生成证书，多次发布复用这两个 Secrets。
-
-`Import-ReleaseCertificate.ps1` 由工作流调用，从同名环境变量读取 Secrets，在内存中解码并验证 PFX，再将证书及私钥导入 Runner 的 `CurrentUser\My`，输出证书指纹。它要求单张符合项目身份及用途的自签名 RSA 证书、匹配私钥且剩余有效期超过七天；缺失、损坏、密码错误或同指纹证书已存在时失败，不生成替代证书。工作流将指纹传给 `Build-Installer.ps1 -CertificateThumbprint`，并在构建成功或失败后清理导入的证书及私钥。
+`Import-ReleaseCertificate.ps1` 由工作流调用，从同名环境变量读取 Secrets，在内存中解码并验证 PFX，再将证书及私钥导入 Runner 的 `CurrentUser\My`，输出证书指纹。它要求单张符合项目身份及用途的自签名 RSA 证书、匹配私钥且剩余有效期超过七天。工作流将指纹传给 `Build-Installer.ps1 -CertificateThumbprint`，并在构建成功或失败后清理导入的证书及私钥。
 
 触发方式与结果：
 
