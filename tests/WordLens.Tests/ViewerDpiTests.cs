@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -57,7 +58,7 @@ namespace WordLens.Tests {
                                 window.State.Fit();
                             }
                             else {
-                                window.State.Zoom(1, 0, 0);
+                                window.State.Zoom(1);
                             }
                             ApplyViewerTransform(window);
                         });
@@ -68,6 +69,12 @@ namespace WordLens.Tests {
                             }
                             SessionDo(viewer, window => {
                                 var handle = new WindowInteropHelper(window).Handle;
+                                window.State.Rotate(-1);
+                                ApplyViewerTransform(window);
+                                window.AnimationOverride = true;
+                                FindVisual<Button>(window, "ClockwiseButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                                Check(TransitionField<RotateTransform>(window, "pictureRotation").HasAnimatedProperties,
+                                    "Rotation is active before moving the preview");
                                 Check(DpiMoveWindow(handle, IntPtr.Zero, screen.Bounds.Left, screen.Bounds.Top,
                                     screen.Bounds.Width, screen.Bounds.Height, 0x0014), "Trigger real preview DPI change");
                             });
@@ -75,9 +82,11 @@ namespace WordLens.Tests {
                             WaitUntil(() => SessionRead(viewer, window =>
                                 Math.Abs(PresentationSource.FromVisual(window).CompositionTarget.TransformToDevice.M11 - expectedDpi / 96.0) < .001 &&
                                 Math.Abs(window.State.ViewWidth - screen.Bounds.Width) < 1 &&
-                                Math.Abs(window.State.ViewHeight - screen.Bounds.Height) < 1));
+                                Math.Abs(window.State.ViewHeight - screen.Bounds.Height) < 1 &&
+                                !TransitionField<RotateTransform>(window, "pictureRotation").HasAnimatedProperties));
                             SessionDo(viewer, window => {
                                 window.UpdateLayout();
+                                Check(window.State.Rotation == 90, "Monitor move preserves the requested rotation");
                                 Check(window.State.IsFit == fit && (fit || Math.Abs(window.State.Scale - 1.2) < .0001),
                                     "Live DPI change preserves fixed/fit mode: fit=" + fit);
                                 if (fit) {

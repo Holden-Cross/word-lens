@@ -37,6 +37,7 @@ namespace WordLens.Tests {
                     for (int turn = 0; turn < 4; turn++) {
                         CheckImageQuadrants(window, canvas, source, "Oversized " + width + "x" + height + " rotation " + window.State.Rotation);
                         FindVisual<Button>(window, "ClockwiseButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        WaitUntil(() => !TransitionField<RotateTransform>(window, "pictureRotation").HasAnimatedProperties);
                         window.UpdateLayout();
                     }
                     FindVisual<Button>(window, "ActualButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

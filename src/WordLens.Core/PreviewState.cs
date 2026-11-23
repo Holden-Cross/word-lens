@@ -68,12 +68,8 @@ namespace WordLens.Core {
             IsFit = false;
             Constrain();
         }
-        public void Zoom(double steps, double anchorX, double anchorY) {
-            double next = Scale < .01 ? .01 : Scale > 16 ? 16 : Math.Max(.01, Math.Min(16, Scale * Math.Pow(1.2, steps)));
-            double ratio = next / Scale;
-            X = anchorX - (anchorX - X) * ratio;
-            Y = anchorY - (anchorY - Y) * ratio;
-            Scale = next;
+        public void Zoom(double steps) {
+            Scale = Scale < .01 ? .01 : Scale > 16 ? 16 : Math.Max(.01, Math.Min(16, Scale * Math.Pow(1.2, steps)));
             IsFit = false;
             Constrain();
         }

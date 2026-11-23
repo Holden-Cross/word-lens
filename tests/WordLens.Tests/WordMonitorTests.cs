@@ -187,18 +187,25 @@ namespace WordLens.Tests {
                         Check(hit != null && (ReferenceEquals(hit, button) || button.IsAncestorOf(hit)), "Toolbar hit target follows rendered button: " + entry.Key);
                     }
                 }
-                void Click(string key) {
-                    buttons[key].RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-                    window.UpdateLayout();
-                }
-                Click("Actual");
+            });
+            void Click(string key) {
+                SessionDo(viewer, window => FindVisual<System.Windows.Controls.Button>(window, key + "Button")
+                    .RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent)));
+                WaitUntil(() => SessionRead(viewer, window => !TransitionField<System.Windows.Media.RotateTransform>(window, "pictureRotation").HasAnimatedProperties));
+            }
+            Click("Actual");
+            SessionDo(viewer, window => {
                 Check(window.State.Scale == 1, "100% retains physical pixel scale");
                 CheckViewerPhysicalImage(window, "100%");
-                Click("ZoomIn");
+            });
+            Click("ZoomIn");
+            SessionDo(viewer, window => {
                 Check(Math.Abs(window.State.Scale - 1.2) < .0001, "Toolbar zoom uses fixed physical scale");
-                Click("Clockwise");
-                CheckViewerPhysicalImage(window, "120% rotated");
-                Click("Fit");
+            });
+            Click("Clockwise");
+            SessionDo(viewer, window => CheckViewerPhysicalImage(window, "120% rotated"));
+            Click("Fit");
+            SessionDo(viewer, window => {
                 Check(window.State.IsFit && Math.Abs(window.State.Scale - Math.Min(.9 * screen.Width / 120, .9 * screen.Height / 200)) < .001,
                     "Fit recomputes from physical viewport on current monitor");
                 CheckViewerPhysicalImage(window, "fit rotated");

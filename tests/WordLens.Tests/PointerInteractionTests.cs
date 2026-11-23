@@ -89,7 +89,7 @@ namespace WordLens.Tests {
                     type.GetField("dpiY", flags).SetValue(window, dpi);
                     for (int rotation = 0; rotation < 4; rotation++) {
                         window.State.Reset(100, 80, canvas.ActualWidth * dpi, canvas.ActualHeight * dpi);
-                        window.State.Zoom(1, 0, 0);
+                        window.State.Zoom(1);
                         for (int n = 0; n < rotation; n++) {
                             window.State.Rotate(1);
                         }

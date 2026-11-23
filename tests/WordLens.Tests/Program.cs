@@ -215,22 +215,21 @@ namespace WordLens.Tests {
             Check(state.Rotation == 90 && Math.Abs(state.Scale - 7.2) < .00001 && state.X == 0, "Fit rotation recalculates and centers");
             state.ActualSize();
             state.Pan(30, -40);
-            double imageX = (100 - state.X) / state.Scale, imageY = (50 - state.Y) / state.Scale;
-            state.Zoom(1, 100, 50);
-            Check(Math.Abs(imageX * state.Scale + state.X - 100) < .00001 && Math.Abs(imageY * state.Scale + state.Y - 50) < .00001, "Rotated zoom preserves screen anchor");
-            state.Zoom(100, 0, 0);
+            state.Zoom(1);
+            Check(Math.Abs(state.Scale - 1.2) < .00001 && state.X == 30 && state.Y == -40, "Rotated zoom preserves displaced image center");
+            state.Zoom(100);
             Check(state.Scale == 16 && !state.CanZoomIn, "Maximum manual scale");
-            state.Zoom(-100, 0, 0);
+            state.Zoom(-100);
             Check(state.Scale == .01 && !state.CanZoomOut, "Minimum manual scale");
             state.Pan(1e9, -1e9);
             Check(Math.Abs(state.X) < 501 && Math.Abs(state.Y) < 401, "Pan retains visible image strip");
             state.Reset(1000000, 1000000, 100, 100);
             Check(state.Scale < .01 && state.IsFit, "Fit below manual minimum");
-            state.Zoom(-1, 0, 0);
+            state.Zoom(-1);
             Check(state.Scale == .01, "First manual zoom clamps out-of-range fit");
             state.Reset(1, 1, 1000, 1000);
             state.Fit();
-            state.Zoom(1, 0, 0);
+            state.Zoom(1);
             Check(state.Scale == 16, "First manual zoom clamps oversized fit");
             state.ActualSize();
             state.Resize(2000, 1000);
@@ -624,11 +623,6 @@ namespace WordLens.Tests {
                 Check(keyEvent.Handled && Math.Abs(window.State.Scale - expectedScale) < .00001 && window.State.X == centerX && window.State.Y == centerY,
                     "Rotated keyboard zoom preserves displaced image center: " + key);
             }
-            window.State.Zoom(1, 20, 30);
-            centerX = window.State.X;
-            centerY = window.State.Y;
-            zoom.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-            Check(window.State.X == centerX && window.State.Y == centerY, "Toolbar zoom preserves center displaced by pointer zoom");
             window.State.Pan(1e9, -1e9);
             zoomOut.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
             double visibleWidth = window.State.Height * window.State.Scale, visibleHeight = window.State.Width * window.State.Scale;
@@ -672,6 +666,7 @@ namespace WordLens.Tests {
             window.UpdateLayout();
             PumpViewer(500);
             window.State.Pan(0, window.State.ViewHeight / 2 - 10 * window.State.ViewHeight / canvas.ActualHeight);
+            ApplyViewerTransform(window);
             zoom.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
             window.UpdateLayout();
             var bottomHit = layers.InputHitTest(new System.Windows.Point(canvas.ActualWidth / 2, canvas.ActualHeight - 10));

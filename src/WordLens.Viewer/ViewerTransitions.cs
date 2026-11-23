@@ -10,6 +10,9 @@ using System.Windows.Media.Animation;
 
 namespace WordLens.Viewer {
     public sealed partial class ViewerWindow {
+        private const double ViewDurationMilliseconds = 200;
+        private DoubleAnimationUsingKeyFrames viewAnimation;
+        private double targetPictureAngle;
         private readonly Canvas transitionCanvas = new Canvas { Name = "TransitionCanvas", IsHitTestVisible = false, ClipToBounds = true };
         private readonly List<UIElement> controlLayers = new List<UIElement>();
         private Rect? initialBounds;
@@ -123,6 +126,71 @@ namespace WordLens.Viewer {
                 new KeySpline(.25, .8, .25, 1)));
             return animation;
         }
+        private Point TargetPictureOffset => new Point(state.X / dpiX, state.Y / dpiY);
+        private Point DisplayedPictureOffset => new Point(pictureOffset.X, pictureOffset.Y);
+        private void CancelViewAnimation() {
+            if (viewAnimation == null) {
+                return;
+            }
+
+            viewAnimation = null;
+            pictureScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            pictureScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            pictureRotation.BeginAnimation(RotateTransform.AngleProperty, null);
+            pictureOffset.BeginAnimation(TranslateTransform.XProperty, null);
+            pictureOffset.BeginAnimation(TranslateTransform.YProperty, null);
+        }
+        private void SetDisplayedView(double scale, double angle, Point offset) {
+            CancelViewAnimation();
+            pictureScale.ScaleX = pictureScale.ScaleY = scale;
+            pictureRotation.Angle = angle;
+            pictureOffset.X = offset.X;
+            pictureOffset.Y = offset.Y;
+        }
+        private void FreezeDisplayedView() {
+            if (viewAnimation != null) {
+                SetDisplayedView(pictureScale.ScaleX, pictureRotation.Angle, DisplayedPictureOffset);
+            }
+        }
+        private static DoubleAnimationUsingKeyFrames CreateViewAnimation(double from, double to) {
+            var animation = EntranceAnimation(from, to, ViewDurationMilliseconds);
+            animation.FillBehavior = FillBehavior.HoldEnd;
+            return animation;
+        }
+        private void AnimateView(double toAngle) {
+            double fromScale = pictureScale.ScaleX, toScale = state.Scale;
+            double fromAngle = pictureRotation.Angle;
+            int settledAngle = state.Rotation;
+            Point fromOffset = DisplayedPictureOffset, toOffset = TargetPictureOffset;
+            if (fromScale == toScale && fromAngle == toAngle && fromOffset == toOffset) {
+                SetDisplayedView(toScale, settledAngle, toOffset);
+                RefreshPointer();
+                return;
+            }
+
+            // Retarget from the visible frame. PreviewState already contains the new destination.
+            SetDisplayedView(fromScale, fromAngle, fromOffset);
+            targetPictureAngle = toAngle;
+            var angleAnimation = CreateViewAnimation(fromAngle, toAngle);
+            viewAnimation = angleAnimation;
+            angleAnimation.Completed += (s, e) => {
+                if (viewAnimation == angleAnimation) {
+                    SetDisplayedView(toScale, settledAngle, toOffset);
+                    RefreshPointer();
+                }
+            };
+            if (fromScale != toScale) {
+                pictureScale.BeginAnimation(ScaleTransform.ScaleXProperty, CreateViewAnimation(fromScale, toScale));
+                pictureScale.BeginAnimation(ScaleTransform.ScaleYProperty, CreateViewAnimation(fromScale, toScale));
+            }
+            if (fromOffset.X != toOffset.X) {
+                pictureOffset.BeginAnimation(TranslateTransform.XProperty, CreateViewAnimation(fromOffset.X, toOffset.X));
+            }
+            if (fromOffset.Y != toOffset.Y) {
+                pictureOffset.BeginAnimation(TranslateTransform.YProperty, CreateViewAnimation(fromOffset.Y, toOffset.Y));
+            }
+            pictureRotation.BeginAnimation(RotateTransform.AngleProperty, angleAnimation);
+        }
         private void Animate(Animatable target, DependencyProperty property, double from, double to, Action done = null, double milliseconds = 400) {
             int version = transitionVersion;
             var animation = EntranceAnimation(from, to, milliseconds);
@@ -169,13 +237,14 @@ namespace WordLens.Viewer {
         }
         private Point NormalCenter => new Point(canvas.ActualWidth / 2 + state.X / dpiX, canvas.ActualHeight / 2 + state.Y / dpiY);
         private void CreateTransition(Point center, double scale, double rotation, double opacity) {
-            double width = bitmap.PixelWidth / dpiX, height = bitmap.PixelHeight / dpiY;
+            double width = bitmap.PixelWidth, height = bitmap.PixelHeight;
             transitionScale = new ScaleTransform(scale, scale);
-            transitionRotation = new RotateTransform(rotation > 180 ? rotation - 360 : rotation);
+            transitionRotation = new RotateTransform(Math.IEEERemainder(rotation, 360));
             transitionCenter = new TranslateTransform(center.X, center.Y);
             var transform = new TransformGroup();
             transform.Children.Add(transitionScale);
             transform.Children.Add(transitionRotation);
+            transform.Children.Add(new ScaleTransform(1 / dpiX, 1 / dpiY));
             transform.Children.Add(transitionCenter);
             var transitionImage = new Image { Source = bitmap, Stretch = Stretch.Fill };
             RenderOptions.SetBitmapScalingMode(transitionImage, BitmapScalingMode.Fant);
@@ -268,6 +337,8 @@ namespace WordLens.Viewer {
                 return;
             }
             closing = true;
+            // Keep the frame the user saw while the close target is being queried.
+            FreezeDisplayedView();
             buttons["Locate"].IsEnabled = false;
             SetIndexLoading(false);
             ChangePresentation(false);
@@ -325,7 +396,8 @@ namespace WordLens.Viewer {
             StartMeasurement("Exit");
             exitClock.Restart();
             if (bitmap != null && transitionPicture == null) {
-                CreateTransition(NormalCenter, state.Scale, state.Rotation, picture.Opacity);
+                var center = new Point(canvas.ActualWidth / 2 + pictureOffset.X, canvas.ActualHeight / 2 + pictureOffset.Y);
+                CreateTransition(center, pictureScale.ScaleX, pictureRotation.Angle, picture.Opacity);
             }
             foreach (var control in controlLayers) {
                 Fade(control, 0);
@@ -502,6 +574,7 @@ namespace WordLens.Viewer {
             CancelCloseTargetLookup();
             if (!closing) {
                 closing = true;
+                FreezeDisplayedView();
                 buttons["Locate"].IsEnabled = false;
                 SetIndexLoading(false);
                 ChangePresentation(false);

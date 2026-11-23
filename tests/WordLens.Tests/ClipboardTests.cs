@@ -119,7 +119,7 @@ namespace WordLens.Tests {
                 var notice = typeof(ViewerWindow).GetField("noticeKey", BindingFlags.NonPublic | BindingFlags.Instance);
                 var copying = typeof(ViewerWindow).GetField("copying", BindingFlags.NonPublic | BindingFlags.Instance);
                 window.State.Rotate(1);
-                window.State.Zoom(1, 0, 0);
+                window.State.Zoom(1);
                 window.State.Pan(10, 5);
                 window.CopyRequested += () => window.CopySnapshot(snapshot);
                 uint beforeCopy = GetClipboardSequenceNumber();

@@ -31,6 +31,10 @@ namespace WordLens.Viewer {
         // Canvas measures the full bitmap without constraining it to the viewport.
         // A Grid clips oversized children during layout, before the render transform scales them down.
         private readonly Canvas imageHost = new Canvas();
+        private readonly ScaleTransform pictureScale = new ScaleTransform();
+        private readonly RotateTransform pictureRotation = new RotateTransform();
+        private readonly ScaleTransform pictureDpi = new ScaleTransform();
+        private readonly TranslateTransform pictureOffset = new TranslateTransform();
         private readonly Grid entranceLayer = new Grid();
         private readonly Image image = new Image { Stretch = Stretch.Fill };
         private readonly StackPanel messages = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
@@ -132,6 +136,13 @@ namespace WordLens.Viewer {
             picture.Background = Checkerboard();
             picture.Visibility = Visibility.Collapsed;
             imageHost.Children.Add(picture);
+            var pictureTransform = new TransformGroup();
+            pictureTransform.Children.Add(pictureScale);
+            pictureTransform.Children.Add(pictureRotation);
+            pictureTransform.Children.Add(pictureDpi);
+            pictureTransform.Children.Add(pictureOffset);
+            imageHost.RenderTransformOrigin = new Point(.5, .5);
+            imageHost.RenderTransform = pictureTransform;
             entranceLayer.Children.Add(imageHost);
             canvas.Children.Add(entranceLayer);
             canvas.Children.Add(transitionCanvas);
@@ -168,8 +179,8 @@ namespace WordLens.Viewer {
             layers.Children.Add(next);
             AddGroup(MakeButton("ToolbarPrevious", "chevron-left", () => NavigateRequested?.Invoke(-1)), MakeButton("ToolbarNext", "chevron-right", () => NavigateRequested?.Invoke(1)), MakeButton("Locate", "focus-2", RequestLocate));
             AddGroup(MakeButton("ZoomOut", "minus", () => Zoom(-1)), percent, MakeButton("ZoomIn", "plus", () => Zoom(1)));
-            AddGroup(MakeButton("Fit", "arrows-maximize", () => Transform(() => state.Fit())), MakeButton("Actual", "zoom-reset", () => Transform(() => state.ActualSize())));
-            AddGroup(MakeButton("Counterclockwise", "rotate", () => Transform(() => state.Rotate(-1))), MakeButton("Clockwise", "rotate-clockwise", () => Transform(() => state.Rotate(1))));
+            AddGroup(MakeButton("Fit", "arrows-maximize", () => Transform(state.Fit)), MakeButton("Actual", "zoom-reset", () => Transform(state.ActualSize)));
+            AddGroup(MakeButton("Counterclockwise", "rotate", () => Rotate(-1)), MakeButton("Clockwise", "rotate-clockwise", () => Rotate(1)));
             AddGroup(MakeButton("Save", "download", () => SaveRequested?.Invoke()), MakeButton("Copy", "copy", () => CopyRequested?.Invoke()));
             int tabIndex = 5;
             foreach (string key in new[] { "ToolbarPrevious", "ToolbarNext", "Locate", "ZoomOut", "ZoomIn", "Fit", "Actual", "Counterclockwise", "Clockwise", "Save", "Copy" }) {
@@ -211,7 +222,14 @@ namespace WordLens.Viewer {
                 noticeBar.MaxWidth = Math.Max(0, Math.Min(560, ActualWidth - 32));
             };
             canvas.SizeChanged += (s, e) => UpdateViewport();
-            canvas.MouseWheel += (s, e) => { if (bitmap == null) { return; } ZoomAtPointer(e.Delta / 120.0, e.GetPosition(canvas)); e.Handled = true; };
+            canvas.MouseWheel += (s, e) => {
+                if (bitmap == null) {
+                    return;
+                }
+
+                Zoom(e.Delta / 120.0);
+                e.Handled = true;
+            };
             canvas.MouseLeftButtonDown += (s, e) => {
                 if (IsClosing || IsButtonSource(e.OriginalSource as DependencyObject)) {
                     return;
@@ -247,7 +265,7 @@ namespace WordLens.Viewer {
                 }
                 close.Focus();
             };
-            Closed += (s, e) => { CompositionTarget.Rendering -= MeasureFirstImage; closed = true; SetIndexLoading(false); SetLoaderLoading(imageLoader, imageLoaderRotation, false); EndDrag(); ResetPictureEntrance(); mask.BeginAnimation(OpacityProperty, null); exportCancellation.Cancel(); image.Source = null; bitmap = null; CloseTargetRequested = null; };
+            Closed += (s, e) => { CompositionTarget.Rendering -= MeasureFirstImage; closed = true; CancelViewAnimation(); SetIndexLoading(false); SetLoaderLoading(imageLoader, imageLoaderRotation, false); EndDrag(); ResetPictureEntrance(); mask.BeginAnimation(OpacityProperty, null); exportCancellation.Cancel(); image.Source = null; bitmap = null; CloseTargetRequested = null; };
             RefreshText();
             UpdateButtons();
         }
@@ -336,6 +354,7 @@ namespace WordLens.Viewer {
             }
 
             EndDrag();
+            CancelViewAnimation();
             ChangePresentation(false);
             ClearPictureEntrance();
             if (loadingStarted) {
@@ -357,6 +376,7 @@ namespace WordLens.Viewer {
                 return;
             }
 
+            CancelViewAnimation();
             ChangePresentation(false);
             ClearPictureEntrance();
             bitmap = source;
@@ -381,6 +401,7 @@ namespace WordLens.Viewer {
             }
 
             EndDrag();
+            CancelViewAnimation();
             ChangePresentation(false);
             ClearPictureEntrance();
             image.Source = null;
@@ -435,17 +456,24 @@ namespace WordLens.Viewer {
             percent.Text = bitmap == null ? "—" : state.Scale < .0001 ? state.Scale.ToString("0.###E+0", CultureInfo.CurrentCulture) + " ×" : state.Scale.ToString("0.##%", CultureInfo.CurrentCulture);
             AutomationProperties.SetName(percent, percent.Text);
         }
-        private void Transform(Action action) {
+        private void Transform(Action action, int rotationDelta = 0) {
             if (bitmap == null || IsClosing) {
                 return;
             }
             ResetPictureEntrance();
+            double angle = viewAnimation == null ? state.Rotation : targetPictureAngle;
             action();
-            ApplyTransform();
+            if (AnimationsEnabled) {
+                AnimateView(angle + rotationDelta);
+                UpdatePercent();
+            }
+            else {
+                ApplyTransform();
+            }
             UpdateButtons();
         }
-        private void Zoom(double steps) => Transform(() => state.Zoom(steps, state.X, state.Y));
-        private void Zoom(double steps, double x, double y) => Transform(() => state.Zoom(steps, x, y));
+        private void Zoom(double steps) => Transform(() => state.Zoom(steps));
+        private void Rotate(int direction) => Transform(() => state.Rotate(direction), direction * 90);
         private static bool IsButtonSource(DependencyObject source) {
             while (source != null) {
                 if (source is System.Windows.Controls.Primitives.ButtonBase) {
@@ -478,6 +506,9 @@ namespace WordLens.Viewer {
                 return;
             }
             ResetPictureEntrance();
+            if (viewAnimation != null) {
+                ApplyTransform();
+            }
             lastPointer = point;
             dragging = canvas.CaptureMouse();
             if (dragging) {
@@ -485,19 +516,6 @@ namespace WordLens.Viewer {
                 canvas.ForceCursor = true;
             }
             RefreshPointer();
-        }
-        private void ZoomAtPointer(double steps, Point point) {
-            if (bitmap == null || IsClosing) {
-                return;
-            }
-
-            ResetPictureEntrance();
-            if (IsPictureAt(point)) {
-                Zoom(steps, (point.X - canvas.ActualWidth / 2) * dpiX, (point.Y - canvas.ActualHeight / 2) * dpiY);
-            }
-            else {
-                Zoom(steps);
-            }
         }
         private void UpdateDpi() {
             var matrix = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice ?? Matrix.Identity;
@@ -525,11 +543,11 @@ namespace WordLens.Viewer {
             picture.Height = bitmap.PixelHeight;
             Canvas.SetLeft(picture, (canvas.ActualWidth - picture.Width) / 2);
             Canvas.SetTop(picture, (canvas.ActualHeight - picture.Height) / 2);
-            double radians = state.Rotation * Math.PI / 180, cos = Math.Round(Math.Cos(radians)), sin = Math.Round(Math.Sin(radians));
-            var matrix = new Matrix(cos * state.Scale / dpiX, sin * state.Scale / dpiY, -sin * state.Scale / dpiX, cos * state.Scale / dpiY, state.X / dpiX, state.Y / dpiY);
-            imageHost.RenderTransformOrigin = new Point(.5, .5);
-            imageHost.RenderTransform = new MatrixTransform(matrix);
+            pictureDpi.ScaleX = 1 / dpiX;
+            pictureDpi.ScaleY = 1 / dpiY;
+            SetDisplayedView(state.Scale, state.Rotation, TargetPictureOffset);
             UpdatePercent();
+            RefreshPointer();
         }
         internal void RefreshPointer() {
             if (!closed && IsActive && IsMouseOver) {
