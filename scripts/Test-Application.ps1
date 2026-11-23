@@ -14,7 +14,12 @@ if ($Word) {
 }
 $repo = Split-Path $PSScriptRoot -Parent
 Import-Module (Join-Path $PSScriptRoot 'ApplicationTestProcess.psm1') -Force
-$null = & (Join-Path $PSScriptRoot 'Initialize-Environment.ps1')
+$initializationTimer = [Diagnostics.Stopwatch]::StartNew()
+try {
+    $null = & (Join-Path $PSScriptRoot 'Initialize-Environment.ps1')
+} finally {
+    Write-Host ("Application environment initialization elapsed {0:F2}s." -f $initializationTimer.Elapsed.TotalSeconds)
+}
 $previousTemp = $env:TEMP
 $previousTmp = $env:TMP
 $temporaryRoot = Join-Path $repo 'artifacts/test-temp'
@@ -26,8 +31,13 @@ try {
     $env:TMP = $testTemp
     $buildArguments = @('build', 'tests/WordLens.Tests/WordLens.Tests.csproj', '--no-restore', '-m:1', '-p:UseSharedCompilation=false')
     if ($OutputDirectory) { $buildArguments += @('--output', $OutputDirectory) }
-    dotnet @buildArguments
-    if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
+    $buildTimer = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        dotnet @buildArguments
+        if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
+    } finally {
+        Write-Host ("Application build elapsed {0:F2}s." -f $buildTimer.Elapsed.TotalSeconds)
+    }
     $runner = Join-Path $repo 'tests/WordLens.Tests/bin/Debug/net48/WordLens.Tests.exe'
     if ($OutputDirectory) { $runner = Join-Path ([System.IO.Path]::GetFullPath($OutputDirectory)) 'WordLens.Tests.exe' }
     $execution = @{

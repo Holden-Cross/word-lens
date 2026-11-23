@@ -11,7 +11,7 @@ Manual acceptance and uninstall wizard preview are not included.
 [CmdletBinding()]
 param()
 $ErrorActionPreference = 'Stop'
-$pwsh = Join-Path $PSHOME 'pwsh.exe'
+Import-Module (Join-Path $PSScriptRoot 'TestSuiteRunner.psm1') -Force
 $suites = @(
     @{ Script = 'Test-InstallerCommit.ps1'; Arguments = @() }
     @{ Script = 'Test-DependencyDownload.ps1'; Arguments = @() }
@@ -29,14 +29,5 @@ $suites = @(
     @{ Script = 'Test-RuntimeUninstall.ps1'; Arguments = @() }
     @{ Script = 'Test-UninstallWizard.ps1'; Arguments = @() }
 )
-foreach ($suite in $suites) {
-    Write-Host "Running $($suite.Script) $($suite.Arguments -join ' ')"
-    $scriptPath = Join-Path $PSScriptRoot $suite.Script
-    $suiteArguments = $suite.Arguments
-    # Isolate module mocks, functions and native exit codes between suites.
-    & $pwsh -NoProfile -File $scriptPath @suiteArguments
-    if ($LASTEXITCODE -ne 0) {
-        throw "$($suite.Script) failed with exit code $LASTEXITCODE."
-    }
-}
+Invoke-WordLensTestSuites -Suites $suites
 Write-Host 'All automated test suites passed.'

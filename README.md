@@ -70,6 +70,10 @@ WordLens 在本地处理文档和图片。预览功能不联网，也不会上�
     - 预览 ``-WhatIf``
     - 逐项执行 ``-Confirm``
 
+## 许可证
+
+WordLens 使用 [MIT 许可](LICENSE)。随项目分发的第三方组件见[第三方许可声明](THIRD-PARTY-NOTICES.md)。
+
 ## AI 使用情况
 
 ### AI 参与程度

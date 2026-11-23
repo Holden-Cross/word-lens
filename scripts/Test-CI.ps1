@@ -15,7 +15,7 @@ signing and Office props; CI imports the separate release certificate afterwards
 [CmdletBinding()]
 param()
 $ErrorActionPreference = 'Stop'
-$pwsh = Join-Path $PSHOME 'pwsh.exe'
+Import-Module (Join-Path $PSScriptRoot 'TestSuiteRunner.psm1') -Force
 $suites = @(
     @{ Script = 'Test-InstallerCommit.ps1'; Arguments = @() }
     @{ Script = 'Test-DependencyDownload.ps1'; Arguments = @() }
@@ -29,11 +29,5 @@ $suites = @(
     @{ Script = 'Test-Application.ps1'; Arguments = @() }
     @{ Script = 'Test-Installer.ps1'; Arguments = @('-ConfigurationOnly') }
 )
-foreach ($suite in $suites) {
-    Write-Host "Running $($suite.Script) $($suite.Arguments -join ' ')"
-    $scriptPath = Join-Path $PSScriptRoot $suite.Script
-    $suiteArguments = $suite.Arguments
-    & $pwsh -NoProfile -NonInteractive -File $scriptPath @suiteArguments
-    if ($LASTEXITCODE -ne 0) { throw "$($suite.Script) failed with exit code $LASTEXITCODE." }
-}
+Invoke-WordLensTestSuites -Suites $suites -NonInteractive
 Write-Host 'All CI test suites passed.'

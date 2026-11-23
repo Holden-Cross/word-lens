@@ -15,6 +15,12 @@ try {
             Set-Content -LiteralPath (Join-Path $build 'ReleaseIdentity.cs') -Encoding utf8
     } else {
         & (Join-Path $PSScriptRoot 'Build-Installer.ps1') -OutputDirectory $testTemp
+        $sourceNotices = Join-Path $repo 'THIRD-PARTY-NOTICES.md'
+        $payloadNotices = Join-Path $build 'payload/THIRD-PARTY-NOTICES.md'
+        if ((Get-FileHash -LiteralPath $sourceNotices).Hash -ne (Get-FileHash -LiteralPath $payloadNotices).Hash) {
+            throw 'Installer payload third-party notices differ from the repository file.'
+        }
+        Write-Output 'PASS installer payload includes the repository third-party notices'
     }
     $exe = Join-Path $build 'WordLens.Setup.Tests.exe'
     & (Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe') /nologo /target:exe /platform:x64 /main:SetupTests "/out:$exe" /r:System.Xml.Linq.dll /r:System.Security.dll (Join-Path $repo 'src/WordLens.Setup/Program.cs') (Join-Path $repo 'src/WordLens.Setup/SetupLogWatcher.cs') (Join-Path $repo 'src/WordLens.Setup/UninstallRelaunch.cs') (Join-Path $repo 'src/WordLens.Core/AppConfiguration.cs') (Join-Path $repo 'tests/WordLens.Setup.Tests/SetupTests.cs') (Join-Path $repo 'tests/WordLens.Setup.Tests/ConfigurationTests.cs') (Join-Path $build 'ReleaseIdentity.cs')

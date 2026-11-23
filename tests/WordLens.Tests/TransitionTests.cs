@@ -165,10 +165,7 @@ namespace WordLens.Tests {
                                         ? (Rect?)new Rect(-1e6, 0, 100, 80) : null);
                                 }
                             }
-                            PumpViewer(500);
-                            if (mode == "handoff") {
-                                WaitUntil(() => closed == 1);
-                            }
+                            WaitUntil(() => closed != 0);
                             Check(continuous, "Interrupted entrance preserves pose and opacity through old completion: " + scenario);
                             if (mode == "handoff") {
                                 Check(handoff && handoffFrames >= 2, "Final handoff keeps the last exit frame until destruction: " + scenario);
@@ -213,7 +210,7 @@ namespace WordLens.Tests {
                     "Opening starts at source scale");
                 PumpViewer(100);
                 CaptureTransitionFrame(window, "opening");
-                PumpViewer(400);
+                WaitUntil(() => FindVisual<Border>(window, "TransitionPicture") == null);
                 Check(FindVisual<Border>(window, "TransitionPicture") == null && picture.Visibility == Visibility.Visible &&
                     window.State.Scale == 1 && window.State.X == 0, "Opening completes without changing preview state");
                 var destination = new Rect(source.X + 150, source.Y + 100, 150, 120);
@@ -242,7 +239,7 @@ namespace WordLens.Tests {
                 Check(Math.Abs(center.X - expected.X) < 20 && Math.Abs(center.Y - expected.Y) < 20 &&
                     Math.Abs(TransitionField<RotateTransform>(window, "transitionRotation").Angle) < 5,
                     "Return approaches freshly queried position and zero rotation");
-                PumpViewer(200);
+                WaitUntil(() => ends != 0);
                 Check(!window.IsVisible && starts == 1 && ends == 1, "Animated close completes exactly once");
             }
             finally { window.CloseImmediately(); }
@@ -254,7 +251,7 @@ namespace WordLens.Tests {
                     fade.UpdateLayout();
                     fade.SetImage(bitmap);
                     fade.UpdateLayout();
-                    PumpViewer(500);
+                    WaitUntil(() => TransitionField<bool>(fade, "presentationSettled"));
                     fade.State.Pan(30, -20);
                     fade.State.Rotate(1);
                     ApplyViewerTransform(fade);
@@ -271,7 +268,7 @@ namespace WordLens.Tests {
                     Check(transform.X == x && transform.Y == y && ghost.Opacity < 1 &&
                         TransitionField<RotateTransform>(fade, "transitionRotation").Angle == 90,
                         "Unavailable target fades at current pose " + scenario);
-                    PumpViewer(400);
+                    WaitUntil(() => !fade.IsVisible);
                     Check(!fade.IsVisible, "Fallback closes " + scenario);
                 }
                 finally { fade.CloseImmediately(); }
@@ -311,7 +308,7 @@ namespace WordLens.Tests {
                     loading.Close();
                     loading.SetImage(bitmap);
                     if (animations) {
-                        PumpViewer(500);
+                        WaitUntil(() => !loading.IsVisible);
                     }
                     Check(!loading.IsVisible, "Loading/disabled animation close rejects late image " + animations);
                 }
@@ -342,7 +339,7 @@ namespace WordLens.Tests {
                 resized.Close();
                 resized.Width -= 20;
                 resized.UpdateLayout();
-                PumpViewer(500);
+                WaitUntil(() => !resized.IsVisible);
                 Check(!resized.IsVisible, "Resize during return falls back and still closes");
             }
             finally { resized.CloseImmediately(); }

@@ -91,6 +91,7 @@ foreach ($manifest in @('WordLens.AddIn.dll.manifest', 'WordLens.AddIn.vsto')) {
 }
 Copy-Item (Join-Path $repo 'installer/Installation.md') (Join-Path $payload 'Installation.md')
 Copy-Item (Join-Path $repo 'LICENSE') (Join-Path $payload 'LICENSE')
+Copy-Item (Join-Path $repo 'THIRD-PARTY-NOTICES.md') (Join-Path $payload 'THIRD-PARTY-NOTICES.md')
 $out = Join-Path $outputRoot 'releases'
 $null = New-Item -ItemType Directory -Force $out
 & $IsccPath "/DPayload=$payload" "/DHelper=$helper" "/DRuntimeUrl=$($dependency.VstoRuntime.Url)" "/DRuntimeSha256=$($dependency.VstoRuntime.Sha256)" "/DChineseMessages=$ChineseMessagesPath" "/DOutput=$out" "/DAppVersion=$version" (Join-Path $repo 'installer/WordLens.iss')

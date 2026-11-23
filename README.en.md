@@ -70,6 +70,10 @@ See [configuration and logs](installer/Installation.md#configuration-and-logs) f
     - Preview changes with ``-WhatIf``
     - Confirm each action with ``-Confirm``
 
+## License
+
+WordLens is licensed under the [MIT License](LICENSE). See [Third-Party Notices](THIRD-PARTY-NOTICES.md) for the components it distributes.
+
 ## AI usage
 
 ### Level of AI involvement

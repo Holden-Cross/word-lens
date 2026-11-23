@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Windows.Threading;
+using System.Xml.Linq;
 using WordLens.Word;
 using WordInterop = Microsoft.Office.Interop.Word;
 
@@ -192,6 +193,27 @@ namespace WordLens.Tests {
             }
 
             return package.ToString(System.Xml.Linq.SaveOptions.DisableFormatting);
+        }
+
+        private static string FixtureContent(string xml) {
+            // WordOpenXML can regenerate revision and empty-paragraph IDs even on
+            // repeated read-only serialization. Compare every other XML node and byte.
+            var package = XDocument.Parse(DocumentContent(xml));
+            XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+            XNamespace w14 = "http://schemas.microsoft.com/office/word/2010/wordml";
+            foreach (var attribute in package.Descendants().Attributes().Where(a => a.Name.Namespace == w && a.Name.LocalName.StartsWith("rsid", StringComparison.Ordinal)).ToArray()) {
+                attribute.Remove();
+            }
+
+            foreach (var attribute in package.Descendants().Attributes(w14 + "paraId").ToArray()) {
+                attribute.Remove();
+            }
+
+            foreach (var ids in package.Descendants(w + "rsids").ToArray()) {
+                ids.Remove();
+            }
+
+            return package.ToString(SaveOptions.DisableFormatting);
         }
 
         private static void MixedBlockProbe(WordInterop.Application app, string path) {

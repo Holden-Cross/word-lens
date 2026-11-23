@@ -94,12 +94,6 @@ namespace WordLens.Tests {
                 else if (args.Contains("--serialization-probe")) {
                     SerializationProbe();
                 }
-                else if (args.Contains("--debug-document-probe")) {
-                    DebugDocumentProbe();
-                }
-                else if (args.Contains("--debug-document-test")) {
-                    DebugDocumentTest();
-                }
                 else if (args.Contains("--debug-transitions")) {
                     int argument = Array.IndexOf(args, "--debug-transitions") + 1;
                     if (argument >= args.Length) {

@@ -30,7 +30,7 @@ namespace WordLens.Tests {
                             window.SetImage(TransitionBitmap());
                             window.UpdateLayout();
                             if (mode != "entrance") {
-                                PumpViewer(450);
+                                WaitUntil(() => TransitionField<bool>(window, "presentationSettled"));
                             }
                         }
                     }
@@ -60,7 +60,12 @@ namespace WordLens.Tests {
                         window.Close(); // A second request must not release the owner early.
                         Check(string.Join(",", order) == "start", "Repeated request stays pending: " + mode);
                     }
-                    PumpViewer(500);
+                    if (mode == "forced" || mode == "entrance") {
+                        PumpViewer(500); // Let an interrupted animation's callbacks run.
+                    }
+                    else {
+                        WaitUntil(() => order.Contains("closed"));
+                    }
                     Check(string.Join(",", order) == "start,before,closed" && !window.IsVisible,
                         "Close lifecycle exactly once: " + mode);
                     window.CloseImmediately();

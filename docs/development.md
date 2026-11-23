@@ -40,6 +40,8 @@
 
 该入口在独立 PowerShell 进程中执行构建工具、证书、应用、安装及卸载测试，任一组失败返回非零。安装测试会构建签名安装包，可能下载依赖、创建或复用证书；注册及卸载测试使用隔离路径，运行库卸载使用模拟操作。
 
+本地全量和 CI 测试入口都会记录各组与全程耗时，失败时也会输出。应用测试额外显示环境初始化、构建及每次进程运行的耗时。
+
 执行前关闭 Word，使用可访问交互桌面、剪贴板、Word COM 及当前用户注册表的会话。查看器和 Word 测试会覆盖剪贴板；应用测试退出时清理其临时文档和目录。
 
 托管 Runner 使用独立 CI 测试入口，也可在本地运行：
@@ -142,6 +144,8 @@
 固定依赖由 installer/Dependencies.json 管理。构建只准备 Inno Setup 工具。安装器在缺失 VSTO Runtime 时才下载运行库。更新清单前，从微软官方下载并核对有效的 Microsoft Corporation Authenticode 签名和文件版本，再记录 HTTPS 地址和 SHA-256。
 
 构建脚本还支持 `-CertificateThumbprint` 和 `-ChineseMessagesPath`，不提供 `IsccPath` 或 `RuntimePath` 参数。简体中文安装器翻译保留来源署名；Inno Setup 许可见[官方说明](https://jrsoftware.org/isorder.php)。安装包的权限、签名提示及运行库行为见[安装说明](../installer/Installation.md#安装与升级)。
+
+[第三方许可声明](../THIRD-PARTY-NOTICES.md)随安装包分发，其中的简体中文翻译条目适用于仓库自带版本。使用 `-ChineseMessagesPath` 指定其他翻译文件并分发安装包时，须随包提供该文件适用的许可声明。
 
 ### GitHub Actions 发布
 

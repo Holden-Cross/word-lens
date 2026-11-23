@@ -7,7 +7,7 @@ using WordInterop = Microsoft.Office.Interop.Word;
 namespace WordLens.Word {
     internal delegate string RangeXmlReader(WordInterop.Range range);
 
-    // Word can omit a picture from a one-character Range.WordOpenXML (debug.docx).
+    // Word can omit a picture from a one-character Range.WordOpenXML.
     // Expand only for serialization; retain the original tracking range and map by
     // its ordinal among ALL inline objects, never by resource or a temporary Shape ID.
     internal sealed class PictureSource {
